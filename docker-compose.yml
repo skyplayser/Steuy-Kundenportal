@@ -34,6 +34,9 @@ services:
     networks:
       abgeschottet:
         ipv4_address: ${PORTAL_ADRESSE:-172.31.250.2}
+    # Auch keine Namensauflösung nach draußen: Die Adresse gibt es nicht (Dokumentationsnetz)
+    dns:
+      - 192.0.2.1
     volumes:
       - daten:/daten
 

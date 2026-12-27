@@ -68,10 +68,6 @@ class Kunde(db.Model):
     email: Mapped[str | None] = mapped_column(String(254), index=True)
     plz: Mapped[str | None] = mapped_column(String(10))
     konto_erlaubt: Mapped[bool] = mapped_column(Boolean, default=False)
-    # Falsche Code-Eingaben an einem Tag (Anmeldung, Kontoanlage): fest gezählt, siehe
-    # portal/kunden.py
-    code_tag: Mapped[date | None] = mapped_column(Date)
-    code_fehler: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class Beleg(db.Model):
@@ -161,13 +157,17 @@ class Konto(db.Model):
     # Zählt hoch, wenn alle Sitzungen enden sollen (Abmelden, neue Adresse). Beginnt zufällig:
     # Wird ein Konto gelöscht und neu angelegt, gilt kein Cookie des alten wieder.
     sitzung_version: Mapped[int] = mapped_column(Integer, default=lambda: secrets.randbits(30))
+    # Daran hängt, welche Browser als „schon einmal angemeldet“ gelten. Ein neuer Wert (neue
+    # E-Mail-Adresse, neu angelegtes Konto) macht alle bisherigen wieder zu Fremden.
+    geraete_wert: Mapped[str] = mapped_column(String(32), default=lambda: secrets.token_hex(16))
 
     kunde: Mapped[Kunde] = relationship()
 
 
 class Code(db.Model):
-    """Einmalcode für Anmeldung oder Kontoanlage. Hier liegt nur die Prüfsumme. Der Code selbst
-    steht bis zur Abholung durch steuy im Ereignis „code_versenden“ und wird danach gelöscht."""
+    """Einmalcode für die Anmeldung. Hier liegt nur die Prüfsumme. Der Code selbst steht bis
+    zur Abholung durch steuy im Ereignis „code_versenden“ und wird danach gelöscht. (Den Code
+    für ein neues Konto erzeugt steuy, siehe Kontoantrag.)"""
 
     __tablename__ = "code"
 
@@ -175,9 +175,30 @@ class Code(db.Model):
     zweck: Mapped[str] = mapped_column(String(12))  # anmelden, konto
     kundennummer: Mapped[int] = mapped_column(Integer, index=True)
     code_hash: Mapped[str] = mapped_column(String(64))
+    # Prüfsumme des Kennzeichens im Browser, der den Code angefordert hat: Der Code gilt nur
+    # dort, und falsche Eingaben verbrauchen nur die Versuche dieses einen Codes.
+    sitzung: Mapped[str] = mapped_column(String(64), index=True, default="")
     gueltig_bis: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     versuche: Mapped[int] = mapped_column(Integer, default=0)
     erstellt_am: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=jetzt)
+
+
+class Kontoantrag(db.Model):
+    """Ein Kunde legt gerade ein Konto an. Den Code dafür erzeugt, verschickt und prüft steuy:
+    Das Portal kennt ihn nie und reicht nur weiter, was der Kunde eintippt. So kann auch ein
+    Portal in fremder Hand kein Konto vortäuschen, und ein Konto öffnet alle Belege des Kunden.
+    Hier steht nur, wie weit der Vorgang ist."""
+
+    __tablename__ = "kontoantrag"
+
+    vorgang: Mapped[str] = mapped_column(String(40), primary_key=True)
+    kundennummer: Mapped[int] = mapped_column(Integer, index=True)
+    erstellt_am: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=jetzt)
+    gueltig_bis: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    eingaben: Mapped[int] = mapped_column(Integer, default=0)
+    # offen: wartet auf die Eingabe. pruefung: steuy prüft. angelegt, falsch: Antwort von steuy.
+    status: Mapped[str] = mapped_column(String(10), default="offen")
+    geprueft_seit: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Ereignis(db.Model):

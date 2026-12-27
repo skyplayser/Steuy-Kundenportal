@@ -229,7 +229,7 @@ def test_neue_mailadresse_beendet_sitzungen_und_codes(app, steuy, kunde):
         )
         db.session.commit()
         vorher = db.session.get(Konto, 10001).sitzung_version
-    daten = {"name": "Max Beispiel", "plz": "50667", "konto_erlaubt": True}
+    daten = {"name": "Max Beispiel", "plz": "50667", "konto_erlaubt": True, "konto": True}
     steuy.ruf("PUT", "/sync/v1/kunden/10001", {**daten, "email": "neu@kunde.example"})
     with app.app_context():
         assert db.session.get(Konto, 10001).sitzung_version == vorher + 1

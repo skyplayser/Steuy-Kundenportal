@@ -98,7 +98,9 @@
     formular.addEventListener("submit", function (e) {
       const annehmen = !e.submitter || e.submitter.value !== "ablehnen";
       feld.value = gezeichnet && annehmen ? flaeche.toDataURL("image/png") : "";
-      if (feld.value.length > 350000) {
+      // Das ganze Formular darf 256 kB groß sein, und die Unterschrift wird darin noch einmal
+      // länger kodiert: Was hier durchgeht, kommt auch an.
+      if (feld.value.length > 160000) {
         e.preventDefault();
         feld.value = "";
         zeige("Die Unterschrift ist zu groß geworden. Bitte tippen Sie auf „Neu“ und " +

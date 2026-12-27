@@ -11,6 +11,8 @@ import threading
 
 from PIL import Image
 
+# Größe der Unterschrift, wie sie im Formular ankommt (als Text kodiert). Das ganze Formular
+# darf 256 kB haben; eine gezeichnete Unterschrift braucht davon einen Bruchteil.
 MAX_UNTERSCHRIFT = 200 * 1024
 KENNUNG = b"\x89PNG\r\n\x1a\n"
 BILDBLOECKE = {b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"gAMA", b"sRGB", b"pHYs"}
@@ -43,7 +45,7 @@ def lies_unterschrift(roh: str) -> bytes:
     vorsatz = "data:image/png;base64,"
     if not roh.startswith(vorsatz):
         raise ValueError("Bitte unterschreiben Sie im Feld.")
-    if len(roh) > MAX_UNTERSCHRIFT * 2:
+    if len(roh) > MAX_UNTERSCHRIFT:
         raise ValueError(
             "Die Unterschrift kam nicht als schlichtes Bild an. Manche Browser verfremden "
             "Zeichenfelder zum Schutz vor Wiedererkennung. Bitte schalten Sie diesen Schutz für "

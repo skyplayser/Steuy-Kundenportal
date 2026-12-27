@@ -25,6 +25,7 @@ from portal.modelle import (
     Ereignis,
     Firma,
     Konto,
+    Kontoantrag,
     Kunde,
     Link,
     db,
@@ -249,6 +250,7 @@ def logo_setzen():
             if bild.width * bild.height > MAX_LOGO_PIXEL:
                 abort(400, "Das Logo ist zu groß.")
             bild.load()
+            bild.info.clear()  # Farbprofil und alle anderen Beigaben bleiben draußen
             bild.thumbnail((1600, 1600))
             puffer = io.BytesIO()
             if form == "PNG":
@@ -297,16 +299,47 @@ def kunde_setzen(nummer: int):
     kunde.plz = _text(eingabe, "plz", 10) or None
     kunde.konto_erlaubt = eingabe.get("konto_erlaubt") is True
     konto = db.session.get(Konto, nummer)
-    if konto is not None and (not kunde.konto_erlaubt or not kunde.email):
-        # Konto nicht mehr erlaubt oder keine Adresse mehr: Das Konto endet
+    # Ob es ein Konto gibt, sagt steuy (dort wurde der Code geprüft). Das Portal richtet sich
+    # danach: anlegen, wenn es fehlt, entfernen, wenn es nicht mehr sein soll.
+    # (Fehlt die Angabe, bleibt ein bestehendes Konto, solange es erlaubt ist.)
+    gewollt = eingabe.get("konto") if "konto" in eingabe else konto is not None
+    soll = gewollt is True and kunde.konto_erlaubt and bool(kunde.email)
+    if konto is None and soll:
+        db.session.add(Konto(kundennummer=nummer))
+    elif konto is not None and not soll:
         db.session.delete(konto)
         db.session.execute(delete(Code).where(Code.kundennummer == nummer))
+        db.session.execute(delete(Kontoantrag).where(Kontoantrag.kundennummer == nummer))
     elif email_alt is not None and email_alt != kunde.email:
         # Andere Adresse: Wer noch über die alte angemeldet ist oder dorthin einen Code
         # bekommen hat, ist draußen
         db.session.execute(delete(Code).where(Code.kundennummer == nummer))
         if konto is not None:
             konto.sitzung_version += 1
+            konto.geraete_wert = secrets.token_hex(16)
+    db.session.commit()
+    return jsonify(ok=True)
+
+
+@bp.put("/kunden/<int:nummer>/konto")
+@signiert
+def konto_ergebnis(nummer: int):
+    """steuy hat den Code geprüft, den ein Kunde für sein neues Konto eingetippt hat."""
+    eingabe = _json()
+    vorgang = _text(eingabe, "vorgang", 64, pflicht=True)
+    ergebnis = eingabe.get("ergebnis")
+    if ergebnis not in ("angelegt", "falsch"):
+        abort(400, "ergebnis: angelegt oder falsch erwartet.")
+    antrag = db.session.get(Kontoantrag, vorgang)
+    if antrag is None or antrag.kundennummer != nummer or antrag.status != "pruefung":
+        return jsonify(ok=False)  # abgelaufen oder schon beantwortet
+    if ergebnis == "angelegt":
+        kunde = db.session.get(Kunde, nummer)
+        if kunde is None or not kunde.konto_erlaubt or not kunde.email:
+            ergebnis = "falsch"
+        elif db.session.get(Konto, nummer) is None:
+            db.session.add(Konto(kundennummer=nummer))
+    antrag.status = ergebnis
     db.session.commit()
     return jsonify(ok=True)
 
@@ -316,8 +349,20 @@ def kunde_setzen(nummer: int):
 def kunde_entfernen(nummer: int):
     db.session.execute(delete(Konto).where(Konto.kundennummer == nummer))
     db.session.execute(delete(Code).where(Code.kundennummer == nummer))
+    db.session.execute(delete(Kontoantrag).where(Kontoantrag.kundennummer == nummer))
     db.session.execute(update(Beleg).where(Beleg.kundennummer == nummer).values(kundennummer=None))
     db.session.execute(delete(Kunde).where(Kunde.nummer == nummer))
+    db.session.commit()
+    return jsonify(ok=True)
+
+
+@bp.delete("/alles")
+@signiert
+def alles_entfernen():
+    """steuy trennt die Verbindung: Alles, was von dort kam, und alles, was Kunden hier angelegt
+    haben, wird gelöscht. Übrig bleibt ein leeres Portal."""
+    for modell in (Datei, Link, Beleg, Konto, Code, Kontoantrag, Ereignis, Kunde, Firma):
+        db.session.execute(delete(modell))
     db.session.commit()
     return jsonify(ok=True)
 

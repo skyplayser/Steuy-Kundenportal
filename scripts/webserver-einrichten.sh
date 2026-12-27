@@ -39,9 +39,11 @@ fehler() {
 }
 
 # Ein Wert aus der .env des Portals (ohne sie auszuführen)
+# Verträgt, was auch docker compose verträgt: „export“, Leerzeichen, Anführungszeichen, Kommentar.
 aus_env() {
     [ -f "$ZIEL/.env" ] || return 0
-    sed -n "s/^$1=\\([0-9a-fA-F.:\\/]*\\)[[:space:]]*\$/\\1/p" "$ZIEL/.env" | tail -1
+    sed -n "s/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}$1[[:space:]]*=[[:space:]]*[\"']\{0,1\}\([0-9a-fA-F.:\/]*\)[\"']\{0,1\}[[:space:]]*\(#.*\)\{0,1\}\$/\2/p" \
+        "$ZIEL/.env" | tail -1
 }
 
 # Prüft eine Liste von Adressen (Komma oder Leerzeichen getrennt) und gibt je Zeile eine aus
@@ -71,6 +73,7 @@ mkdir -p "$NGINX/conf.d" "$NGINX/snippets" "$NGINX/sites-available" "$NGINX/site
 
 ALLE="$SEITE $ALLGEMEIN $WEITER $ORTE $NUR_STEUY $PROXY"
 SICHER="$(mktemp -d)"
+FERTIG=""
 trap 'rm -rf "$SICHER"' EXIT
 for datei in $ALLE; do
     [ -f "$datei" ] && cp -p "$datei" "$SICHER/$(echo "$datei" | tr '/' '_')"
@@ -87,6 +90,12 @@ zurueck() {
         ln -sf "$NGINX/sites-available/default" "$NGINX/sites-enabled/default"
     return 0
 }
+# Bricht das Skript mittendrin ab, kommt der alte Stand zurück: nie halb geschriebene Regeln
+aufraeumen() {
+    [ -n "$FERTIG" ] || zurueck
+    rm -rf "$SICHER"
+}
+trap aufraeumen EXIT
 
 # ---------- Wer darf /sync/ aufrufen (bleibt erhalten) ----------
 offen_fuer_alle() {
@@ -140,10 +149,11 @@ map "\$portal_proxy:\$http_x_forwarded_proto" \$portal_schema {
     "1:https" https;
 }
 
-# Bremsen je Absender. Bei IPv6 zählt das Netz eines Anschlusses.
+# Bremsen je Absender. Bei IPv6 zählt das Netz eines Anschlusses (die ersten vier Gruppen;
+# schreibt nginx die Adresse verkürzt, etwa 2001:db8:1::5, sind es entsprechend weniger).
 map \$remote_addr \$portal_absender {
     default \$remote_addr;
-    "~^(?<portal_netz>(?:[0-9a-f]{1,4}:){4})" \$portal_netz;
+    "~^(?<portal_netz>(?:[0-9a-f]{1,4}:){1,4})" \$portal_netz;
 }
 map \$request_method \$portal_absender_post {
     default "";
@@ -154,10 +164,11 @@ limit_req_zone \$portal_absender zone=portal_allgemein:10m rate=20r/s;
 limit_req_zone \$portal_absender zone=portal_abgleich:1m rate=30r/s;
 limit_conn_zone \$portal_absender zone=portal_verbindungen:10m;
 
-# Der Schlüssel eines Kundenlinks gehört nicht ins Protokoll.
-map \$request_uri \$portal_adresse {
-    default \$request_uri;
-    "~^/b/[^/?]+(?<portal_rest>.*)\$" "/b/***\$portal_rest";
+# Der Schlüssel eines Kundenlinks gehört nicht ins Protokoll. Verglichen wird der Pfad, wie
+# nginx ihn versteht (\$uri): So hilft es nicht, ihn anders zu schreiben (/%62/…, //b/…).
+map \$uri \$portal_adresse {
+    default \$uri;
+    "~^/b/[^/]+(?<portal_rest>.*)\$" "/b/***\$portal_rest";
 }
 log_format kundenportal '\$remote_addr - [\$time_local] "\$request_method \$portal_adresse" '
                         '\$status \$body_bytes_sent "\$http_user_agent"';
@@ -210,6 +221,7 @@ location / {
 }
 
 location /static/ {
+    limit_req zone=portal_allgemein burst=120 nodelay;
     include snippets/kundenportal-weiterleitung.conf;
 }
 
@@ -252,6 +264,11 @@ elif grep -q 'include snippets/kundenportal.conf;' "$SEITE"; then
     awk '
         function ausgeben(   i, hat) {
             hat = 0
+            hat = 1
+            # Nur Blöcke, die bloß umleiten (so legt certbot sie an), und nur ohne eigene
+            # Einstellung zum Protokoll
+            for (i = 1; i <= n; i++)
+                if (zeile[i] ~ /^[^#]*return[ \t]+30[1278][ \t]/) hat = 0
             for (i = 1; i <= n; i++)
                 if (zeile[i] ~ /include snippets\/kundenportal\.conf;|access_log/) hat = 1
             for (i = 1; i <= n; i++) {
@@ -265,6 +282,7 @@ elif grep -q 'include snippets/kundenportal.conf;' "$SEITE"; then
             if (!im_block && tiefe == 0 && $0 ~ /^[ \t]*server[ \t]*\{[ \t]*$/) im_block = 1
             if (im_block) zeile[++n] = $0; else print
             kopie = $0
+            sub(/#.*/, "", kopie)  # Klammern in Kommentaren zählen nicht
             tiefe += gsub(/\{/, "{", kopie) - gsub(/\}/, "}", kopie)
             if (im_block && tiefe == 0) { ausgeben(); im_block = 0 }
         }
@@ -276,17 +294,24 @@ elif grep -q 'include snippets/kundenportal.conf;' "$SEITE"; then
     fi
     echo "    Webserver ist auf dem aktuellen Stand."
 else
-    zurueck
+    # Die eigene Seite bleibt, wie sie ist. Die Bausteine dieses Skripts bleiben liegen (auch
+    # die Angaben zu Proxy und steuy-Adresse), damit ein „include“ sie nutzen kann.
+    if ! "$NGINX_BIN" -t > "$SICHER/pruefung.log" 2>&1; then
+        cat "$SICHER/pruefung.log" >&2
+        fehler "Die nginx-Einstellung ist fehlerhaft, der alte Stand ist wiederhergestellt."
+    fi
+    FERTIG=ja
     echo "HINWEIS: $SEITE ist eine eigene Einrichtung und bleibt unverändert." >&2
     echo "         Für den Schutz in den server-Block setzen: include snippets/kundenportal.conf;" >&2
+    echo "         und dieses Skript danach noch einmal ausführen." >&2
     exit 3
 fi
 
 if ! "$NGINX_BIN" -t > "$SICHER/pruefung.log" 2>&1; then
     cat "$SICHER/pruefung.log" >&2
-    zurueck
     fehler "Die neue nginx-Einstellung ist fehlerhaft, der alte Stand ist wiederhergestellt."
 fi
+FERTIG=ja
 
 if [ "${NGINX_NEU_LADEN:-1}" = "1" ]; then
     systemctl enable nginx > /dev/null 2>&1 || true

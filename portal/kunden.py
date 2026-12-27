@@ -4,6 +4,7 @@ melden, Konto ohne Passwort. Jede Aktion wird zum Ereignis, das steuy abholt."""
 import base64
 import io
 import ipaddress
+import secrets
 import time
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -24,7 +25,7 @@ from flask import (
 )
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from segno import helpers
-from sqlalchemy import case, delete, or_, select, update
+from sqlalchemy import delete, select, update
 
 from portal import bremse, krypto
 from portal.abgleich import MAX_ID, melde
@@ -36,11 +37,13 @@ from portal.modelle import (
     Ereignis,
     Firma,
     Konto,
+    Kontoantrag,
     Kunde,
     Link,
     db,
     heute,
     jetzt,
+    mit_zone,
 )
 
 bp = Blueprint("kunden", __name__)
@@ -49,7 +52,7 @@ MAX_PLZ_FEHLER = 20  # danach ist ein Link dauerhaft gesperrt
 CODE_STELLEN = 8
 # Falsche Code-Eingaben je Kunde und Tag. Bei acht Stellen und höchstens fünf gültigen Codes
 # zugleich liegt die Trefferchance eines Angreifers damit unter eins zu einer Million am Tag.
-MAX_CODE_FEHLER = 15
+MAX_CODE_EINGABEN = 5  # je angefordertem Code
 MAX_CODES_STUNDE = 5
 MAX_CODES_TAG = 10
 GERAET_TAGE = 180
@@ -210,6 +213,17 @@ def _plz_soll(beleg: Beleg) -> str:
     return _plz(beleg.empfaenger_plz) or _plz(beleg.kunde.plz if beleg.kunde else None)
 
 
+def _plz_passt(eingabe: str | None, soll: str) -> bool:
+    """Vergleich in gleichbleibender Zeit. Steht die Postleitzahl mit Länderkennzeichen im
+    Beleg („D-50667“), genügt die Zahl."""
+    eingabe = _plz(eingabe).replace("-", "")
+    soll = soll.replace("-", "")
+    genau = krypto.gleich(eingabe, soll)
+    ohne_land = soll.lstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+    kurz = krypto.gleich(eingabe, ohne_land) if ohne_land.isdigit() and ohne_land else False
+    return genau or kurz
+
+
 def _plz_noetig(link: Link) -> bool:
     return bool(firma_daten().plz_abfrage is not False and _plz_soll(link.beleg))
 
@@ -292,7 +306,7 @@ def pruefe_plz(link: Link, eingabe: str) -> bool:
     db.session.commit()
     if not gebucht:
         abort(404)
-    if krypto.gleich(_plz(eingabe), _plz_soll(link.beleg)):
+    if _plz_passt(eingabe, _plz_soll(link.beleg)):
         # Richtig: Der eben gebuchte Versuch zählt nicht
         db.session.execute(
             update(Link)
@@ -303,11 +317,20 @@ def pruefe_plz(link: Link, eingabe: str) -> bool:
         return True
     bremse.merke(je_link)
     bremse.merke(je_absender)
-    db.session.refresh(link)
-    if link.fehlversuche >= MAX_PLZ_FEHLER:
-        link.gesperrt = True
+    # Gemeldet wird die Sperre genau einmal: von dem Aufruf, der sie setzt
+    gesperrt = db.session.execute(
+        update(Link)
+        .where(
+            Link.kennung == link.kennung,
+            Link.gesperrt.is_(False),
+            Link.fehlversuche >= MAX_PLZ_FEHLER,
+        )
+        .values(gesperrt=True)
+    ).rowcount
+    if gesperrt:
         melde("plz_gesperrt", link=link.kennung, beleg_id=link.beleg_id)
     db.session.commit()
+    db.session.refresh(link)
     return False
 
 
@@ -383,12 +406,15 @@ def _entscheiden(z: Zugang):
     if not kann_entscheiden(beleg):
         flash("Dieses Angebot kann nicht mehr online angenommen werden.")
         return redirect(z.url())
-    annehmen = request.form.get("entscheidung") == "annehmen"
+    wahl = request.form.get("entscheidung")
+    annehmen = wahl == "annehmen"
     name = " ".join(request.form.get("name", "").split())[:200]
     kommentar = request.form.get("kommentar", "").strip()[:2000]
     dateien = _dateien(beleg)
     unterschrift = None
     try:
+        if wahl not in ("annehmen", "ablehnen"):
+            raise ValueError("Bitte wählen Sie „Angebot annehmen“ oder „Ablehnen“.")
         # Die Annahme gilt nur für genau das Angebot, das der Kunde vor sich hatte
         if beleg.pdf_sha256 and dateien.get("pdf") != beleg.pdf_sha256:
             raise ValueError(
@@ -505,24 +531,18 @@ def link_beleg(schluessel: str):
     db.session.refresh(link)
     # Höchstens ein Ereignis je Link wartet auf steuy: Wer die Seite tausendmal lädt, füllt
     # damit nichts
-    offen = (
-        db.session.execute(
-            select(Ereignis).where(Ereignis.art == "abruf", Ereignis.link == link.kennung)
-        )
-        .scalars()
-        .first()
+    # Das wartende Ereignis wird ersetzt, nicht geändert: So bekommt es eine neue Nummer, und
+    # steuy sieht es auch dann, wenn es das alte schon gelesen, aber nicht quittiert hatte.
+    db.session.execute(
+        delete(Ereignis).where(Ereignis.art == "abruf", Ereignis.link == link.kennung)
     )
-    if offen is None:
-        melde(
-            "abruf",
-            link=link.kennung,
-            beleg_id=link.beleg_id,
-            abrufe=link.abrufe,
-            plz_geprueft=_plz_noetig(link),
-        )
-    else:
-        offen.daten = {**offen.daten, "abrufe": link.abrufe}
-        offen.zeit = jetzt()
+    melde(
+        "abruf",
+        link=link.kennung,
+        beleg_id=link.beleg_id,
+        abrufe=link.abrufe,
+        plz_geprueft=_plz_noetig(link),
+    )
     db.session.commit()
     return _beleg_seite(Zugang(beleg=link.beleg, link=link, schluessel=schluessel))
 
@@ -575,14 +595,15 @@ def link_konto(schluessel: str):
     if request.method == "POST":
         if request.form.get("wahl") != "konto":
             return redirect(z.url())
-        if not _sende_code("konto", kunde):
+        vorgang = _fordere_kontocode(kunde)
+        if vorgang is None:
             flash("Gerade wurden zu viele Codes angefordert. Bitte später noch einmal.")
             return redirect(z.url())
         session[SITZUNG_OFFEN] = {
             "zweck": "konto",
-            "nr": kunde.nummer,
+            "vorgang": vorgang,
             "bis": time.time() + current_app.config["CODE_MINUTEN"] * 60,
-            "weiter": z.url(),
+            # Kein Link im Cookie: Nach dem Anlegen geht es in die Übersicht des Kontos
             "an": _maskiert(kunde.email),
         }
         return redirect(url_for("kunden.code"))
@@ -612,14 +633,20 @@ def _bekannte_kunden() -> list[str]:
     return [k for k in wert if isinstance(k, str)][:5] if isinstance(wert, list) else []
 
 
+def _geraet_kennung(konto: Konto) -> str:
+    return krypto.kennzahl("geraet", f"{konto.kundennummer}:{konto.geraete_wert}")
+
+
 def _geraet_kennt(nummer: int) -> bool:
     """Dieser Browser war bei diesem Kunden schon einmal angemeldet. Er bekommt eigene
-    Grenzen: Wer nur die E-Mail-Adresse kennt, kann den echten Kunden so nicht aussperren."""
-    return krypto.kennzahl("geraet", str(nummer)) in _bekannte_kunden()
+    Grenzen: Wer nur die E-Mail-Adresse kennt, kann den echten Kunden so nicht aussperren.
+    Das gilt nur, solange das Konto dasselbe ist und dieselbe E-Mail-Adresse hat."""
+    konto = db.session.get(Konto, nummer)
+    return konto is not None and _geraet_kennung(konto) in _bekannte_kunden()
 
 
-def _merke_geraet(antwort, nummer: int):
-    kennung = krypto.kennzahl("geraet", str(nummer))
+def _merke_geraet(antwort, konto: Konto):
+    kennung = _geraet_kennung(konto)
     liste = [kennung, *[k for k in _bekannte_kunden() if k != kennung]][:5]
     antwort.set_cookie(
         _geraet_name(),
@@ -633,38 +660,60 @@ def _merke_geraet(antwort, nummer: int):
     return antwort
 
 
-def _sende_code(zweck: str, kunde: Kunde) -> bool:
-    """Neuen Code erzeugen und steuy bitten, ihn zu verschicken. Für einen Kunden höchstens
-    einer je Minute, fünf je Stunde und zehn am Tag, sonst False. Ein Browser, der bei diesem
-    Kunden schon angemeldet war, hat eigene Grenzen."""
+def _code_erlaubt(kunde: Kunde) -> bool:
+    """Für einen Kunden höchstens ein Code je Minute, fünf je Stunde und zehn am Tag. Ein
+    Browser, der bei diesem Kunden schon angemeldet war, hat eigene Grenzen. Prüft und zählt in
+    einem Schritt."""
     bekannt = _geraet_kennt(kunde.nummer)
     je_kunde = krypto.kennzahl("code-geraet" if bekannt else "code-kunde", str(kunde.nummer))
-    if (
-        bremse.gesperrt(je_kunde, 1, 1)
-        or bremse.gesperrt(je_kunde, MAX_CODES_STUNDE, 60)
-        or bremse.gesperrt(je_kunde, MAX_CODES_TAG, 24 * 60)
-    ):
+    return bremse.buche(je_kunde, (1, 1), (MAX_CODES_STUNDE, 60), (MAX_CODES_TAG, 24 * 60))
+
+
+def _fordere_kontocode(kunde: Kunde) -> str | None:
+    """Der Kunde will ein Konto anlegen. Das Portal bittet steuy um einen Code und merkt sich
+    nur den Vorgang: Den Code erzeugt, verschickt und prüft steuy selbst. Gibt die Kennung des
+    Vorgangs zurück, oder None, wenn gerade zu viele Codes angefordert wurden."""
+    if not _code_erlaubt(kunde):
+        return None
+    gueltig_bis = jetzt() + timedelta(minutes=current_app.config["CODE_MINUTEN"])
+    db.session.execute(delete(Kontoantrag).where(Kontoantrag.gueltig_bis < jetzt()))
+    vorgang = secrets.token_urlsafe(18)
+    db.session.add(Kontoantrag(vorgang=vorgang, kundennummer=kunde.nummer, gueltig_bis=gueltig_bis))
+    melde(
+        "code_versenden",
+        kundennummer=kunde.nummer,
+        zweck="konto",
+        gueltig_bis=gueltig_bis.isoformat(),
+    )
+    db.session.commit()
+    return vorgang
+
+
+def _sitzung(kennzeichen: str) -> str:
+    return krypto.kennzahl("code-sitzung", kennzeichen)
+
+
+def _sende_code(kunde: Kunde, kennzeichen: str) -> bool:
+    """Neuen Code für die Anmeldung erzeugen und steuy bitten, ihn zu verschicken. Der Code
+    gilt nur in dem Browser, der ihn angefordert hat (`kennzeichen` steht in dessen Sitzung).
+    False, wenn gerade zu viele Codes angefordert wurden."""
+    bekannt = _geraet_kennt(kunde.nummer)
+    if not _code_erlaubt(kunde):
         return False
     code = krypto.neuer_code(CODE_STELLEN)
     gueltig_bis = jetzt() + timedelta(minutes=current_app.config["CODE_MINUTEN"])
     # Abgelaufene Codes räumen. Ein früherer, noch gültiger Code bleibt gültig: Fordert ein
     # Fremder einen neuen an, wird der des Kunden dadurch nicht wertlos.
     db.session.execute(delete(Code).where(Code.gueltig_bis < jetzt()))
-    # Was steuy noch nicht abgeholt hat, ist überholt: nur der neueste Code geht per Mail raus
-    db.session.execute(
-        delete(Ereignis).where(
-            Ereignis.art == "code_versenden", Ereignis.kundennummer == kunde.nummer
-        )
-    )
     db.session.add(
         Code(
-            zweck=zweck,
+            zweck="anmelden",
             kundennummer=kunde.nummer,
-            code_hash=krypto.kennzahl(f"code-{zweck}", f"{kunde.nummer}:{code}"),
+            code_hash=krypto.kennzahl("code-anmelden", f"{kunde.nummer}:{code}"),
+            sitzung=_sitzung(kennzeichen),
             gueltig_bis=gueltig_bis,
         )
     )
-    bremse.merke(je_kunde)
     # Den Code selbst kennt nur dieses Ereignis. steuy verschickt ihn mit festem Text an die
     # Adresse, die es zu dieser Kundennummer kennt, und meldet das Ereignis dann als erledigt
     # (damit ist der Code auch hier gelöscht).
@@ -672,8 +721,9 @@ def _sende_code(zweck: str, kunde: Kunde) -> bool:
         "code_versenden",
         kundennummer=kunde.nummer,
         code=code,
-        zweck=zweck,
+        zweck="anmelden",
         gueltig_bis=gueltig_bis.isoformat(),
+        geraet_bekannt=bekannt,
     )
     db.session.commit()
     return True
@@ -709,9 +759,14 @@ def anmelden():
         if bremse.gesperrt(je_absender, 10, 60):
             abort(429, "Zu viele Versuche. Bitte in einer Stunde erneut versuchen.")
         bremse.merke(je_absender)
+        kennzeichen = secrets.token_urlsafe(18)
         kunde = _konto_zu(email)
         if kunde is not None:
-            _sende_code("anmelden", kunde)
+            _sende_code(kunde, kennzeichen)
+        else:
+            # Unbekannte Adresse: ungefähr dieselbe Arbeit, damit die Antwortzeit nichts verrät
+            krypto.kennzahl("code-anmelden", f"0:{krypto.neuer_code(CODE_STELLEN)}")
+            bremse.buche(krypto.kennzahl("code-leer", email), (1, 1), (5, 60), (10, 24 * 60))
         db.session.commit()
         # Immer dieselbe Antwort, derselbe nächste Schritt und dasselbe Cookie: Ob es das
         # Konto gibt, verrät das Portal nicht. (Das Cookie ist signiert, aber lesbar. Deshalb
@@ -719,6 +774,7 @@ def anmelden():
         session[SITZUNG_OFFEN] = {
             "zweck": "anmelden",
             "email": email,
+            "anfrage": kennzeichen,
             "bis": time.time() + current_app.config["CODE_MINUTEN"] * 60,
             "weiter": url_for("kunden.konto"),
             "an": email,
@@ -728,67 +784,35 @@ def anmelden():
     return render_template("anmelden.html", firma=firma)
 
 
-def _versuch_buchen(nummer: int) -> bool:
-    """Bucht eine Code-Eingabe, bevor verglichen wird, in einem Schritt der Datenbank. So
-    bekommen auch viele gleichzeitige Eingaben nicht mehr Versuche als erlaubt."""
-    tag = heute()
-    gebucht = db.session.execute(
-        update(Kunde)
-        .where(
-            Kunde.nummer == nummer,
-            or_(
-                Kunde.code_tag.is_(None), Kunde.code_tag != tag, Kunde.code_fehler < MAX_CODE_FEHLER
-            ),
-        )
-        .values(
-            code_fehler=case((Kunde.code_tag == tag, Kunde.code_fehler + 1), else_=1),
-            code_tag=tag,
-        )
-    ).rowcount
-    db.session.commit()
-    return bool(gebucht)
-
-
-def _pruefe_code(kunde: Kunde, zweck: str, eingabe: str) -> bool:
-    if len(eingabe) != CODE_STELLEN:
+def _pruefe_code(kunde: Kunde, eingabe: str, kennzeichen) -> bool:
+    """Prüft einen Anmeldecode. Er gilt nur in dem Browser, der ihn angefordert hat, und jeder
+    Code verträgt fünf Eingaben, gezählt in einem Schritt der Datenbank, bevor verglichen wird.
+    Wer fremde Adressen durchprobiert, verbraucht so nur die Versuche seiner eigenen Codes und
+    sperrt niemanden aus."""
+    if len(eingabe) != CODE_STELLEN or not isinstance(kennzeichen, str) or not kennzeichen:
         return False
-    bekannt = _geraet_kennt(kunde.nummer)
-    je_geraet = krypto.kennzahl("codefehler-geraet", str(kunde.nummer))
-    if bekannt:
-        if bremse.gesperrt(je_geraet, 10, 24 * 60):
-            return False
-    elif not _versuch_buchen(kunde.nummer):
-        return False
-    treffer = db.session.execute(
-        delete(Code).where(
-            Code.kundennummer == kunde.nummer,
-            Code.zweck == zweck,
-            Code.gueltig_bis > jetzt(),
-            Code.code_hash == krypto.kennzahl(f"code-{zweck}", f"{kunde.nummer}:{eingabe}"),
-        )
-    ).rowcount
-    if treffer:
-        # Richtig: Der gebuchte Versuch zählt nicht, alle anderen Codes verfallen
+    meine = (
+        (Code.kundennummer == kunde.nummer)
+        & (Code.zweck == "anmelden")
+        & (Code.sitzung == _sitzung(kennzeichen))
+    )
+    pruefsummen = (
         db.session.execute(
-            delete(Code).where(Code.kundennummer == kunde.nummer, Code.zweck == zweck)
+            update(Code)
+            .where(meine, Code.gueltig_bis > jetzt(), Code.versuche < MAX_CODE_EINGABEN)
+            .values(versuche=Code.versuche + 1)
+            .returning(Code.code_hash)
         )
-        if not bekannt:
-            db.session.execute(
-                update(Kunde)
-                .where(Kunde.nummer == kunde.nummer, Kunde.code_fehler > 0)
-                .values(code_fehler=Kunde.code_fehler - 1)
-            )
-        db.session.commit()
-        return True
-    if bekannt:
-        bremse.merke(je_geraet)
-    else:
-        db.session.refresh(kunde)
-        if kunde.code_fehler == MAX_CODE_FEHLER:
-            # Die Grenze ist gerade erreicht: steuy sagt dem Inhaber Bescheid
-            melde("code_gesperrt", kundennummer=kunde.nummer)
+        .scalars()
+        .all()
+    )
     db.session.commit()
-    return False
+    soll = krypto.kennzahl("code-anmelden", f"{kunde.nummer}:{eingabe}")
+    if not any([krypto.gleich(p, soll) for p in pruefsummen]):
+        return False
+    db.session.execute(delete(Code).where(meine))
+    db.session.commit()
+    return True
 
 
 @bp.route("/code", methods=["GET", "POST"])
@@ -808,55 +832,104 @@ def code():
         if bremse.gesperrt(je_absender, 20, 15):
             abort(429, "Zu viele Versuche. Bitte in 15 Minuten erneut versuchen.")
         zweck = offen.get("zweck")
-        kunde = None
-        if not firma.konten_erlaubt:
-            pass
-        elif zweck == "anmelden" and isinstance(offen.get("email"), str):
-            kunde = _konto_zu(offen["email"])
-        elif zweck == "konto" and isinstance(offen.get("nr"), int):
-            kunde = db.session.get(Kunde, offen["nr"])
-            if kunde is not None and not (kunde.konto_erlaubt and kunde.email):
-                kunde = None
-        if kunde is None or not _pruefe_code(kunde, zweck, eingabe):
+        if zweck == "konto":
+            # Die Eingabe geht zur Prüfung an steuy. Höchstens fünf je Vorgang, in einem
+            # Schritt der Datenbank gezählt.
+            weitergereicht = len(eingabe) == CODE_STELLEN and firma.konten_erlaubt
+            if weitergereicht:
+                weitergereicht = db.session.execute(
+                    update(Kontoantrag)
+                    .where(
+                        Kontoantrag.vorgang == str(offen.get("vorgang")),
+                        Kontoantrag.status.in_(("offen", "falsch")),
+                        Kontoantrag.eingaben < 5,
+                        Kontoantrag.gueltig_bis > jetzt(),
+                    )
+                    .values(
+                        eingaben=Kontoantrag.eingaben + 1, status="pruefung", geprueft_seit=jetzt()
+                    )
+                ).rowcount
+            if weitergereicht:
+                antrag = db.session.get(Kontoantrag, offen["vorgang"])
+                melde(
+                    "konto_bestaetigen",
+                    kundennummer=antrag.kundennummer,
+                    code=eingabe,
+                    vorgang=antrag.vorgang,
+                )
+                db.session.commit()
+                return redirect(url_for("kunden.code_pruefung"))
             bremse.merke(je_absender)
             db.session.commit()
             fehler = "Der Code stimmt nicht oder ist abgelaufen."
         else:
-            konto = db.session.get(Konto, kunde.nummer)
-            if zweck == "konto":
-                if konto is not None:
-                    db.session.commit()
-                    session.pop(SITZUNG_OFFEN, None)
-                    flash(
-                        "Für diese Kundennummer gibt es schon ein Konto. Bitte melden Sie sich an."
-                    )
-                    return redirect(url_for("kunden.anmelden"))
-                konto = Konto(kundennummer=kunde.nummer)
-                db.session.add(konto)
-                db.session.flush()
-                melde("konto_angelegt", kundennummer=kunde.nummer)
-                flash("Ihr Kundenkonto ist angelegt. Sie sind angemeldet.")
-            if konto is None:
+            kunde = None
+            if firma.konten_erlaubt and isinstance(offen.get("email"), str):
+                kunde = _konto_zu(offen["email"])
+            konto = db.session.get(Konto, kunde.nummer) if kunde is not None else None
+            if konto is None or not _pruefe_code(kunde, eingabe, offen.get("anfrage")):
+                bremse.merke(je_absender)
                 db.session.commit()
                 fehler = "Der Code stimmt nicht oder ist abgelaufen."
             else:
-                ziel = offen.get("weiter") or url_for("kunden.konto")
                 _melde_an(konto)
                 db.session.commit()
-                return _merke_geraet(
-                    redirect(
-                        ziel
-                        if isinstance(ziel, str)
-                        and ziel.startswith("/")
-                        and not ziel.startswith("//")
-                        else url_for("kunden.konto")
-                    ),
-                    kunde.nummer,
-                )
+                return _merke_geraet(redirect(_ziel(offen)), konto)
     return (
         render_template("code.html", firma=firma, an=offen.get("an"), fehler=fehler),
         401 if fehler else 200,
     )
+
+
+def _ziel(offen: dict) -> str:
+    ziel = offen.get("weiter")
+    if isinstance(ziel, str) and ziel.startswith("/") and not ziel.startswith("//"):
+        return ziel
+    return url_for("kunden.konto")
+
+
+@bp.get("/code/pruefung")
+def code_pruefung():
+    """Zwischenseite, während steuy den Code für das neue Konto prüft. Das dauert in der Regel
+    ein, zwei Sekunden; die Seite lädt sich so lange von selbst neu."""
+    offen = session.get(SITZUNG_OFFEN)
+    antrag = None
+    if isinstance(offen, dict) and offen.get("zweck") == "konto":
+        antrag = db.session.get(Kontoantrag, str(offen.get("vorgang")))
+    if antrag is None:
+        session.pop(SITZUNG_OFFEN, None)
+        return redirect(url_for("kunden.start"))
+    if antrag.status == "angelegt":
+        konto = db.session.get(Konto, antrag.kundennummer)
+        db.session.delete(antrag)
+        session.pop(SITZUNG_OFFEN, None)
+        if konto is None:
+            db.session.commit()
+            flash("Das Konto konnte gerade nicht angelegt werden. Bitte später noch einmal.")
+            return redirect(_ziel(offen))
+        _melde_an(konto)
+        db.session.commit()
+        flash("Ihr Kundenkonto ist angelegt. Sie sind angemeldet.")
+        return _merke_geraet(redirect(_ziel(offen)), konto)
+    if antrag.status == "falsch":
+        flash("Der Code stimmt nicht oder ist abgelaufen.")
+        return redirect(url_for("kunden.code"))
+    if antrag.status == "pruefung" and jetzt() - mit_zone(antrag.geprueft_seit) > timedelta(
+        seconds=90
+    ):
+        # steuy ist gerade nicht erreichbar: nicht ewig warten lassen
+        antrag.status = "offen"
+        db.session.commit()
+        flash(
+            "Die Prüfung dauert gerade länger. Bitte versuchen Sie es in ein paar Minuten noch "
+            "einmal."
+        )
+        return redirect(url_for("kunden.code"))
+    if antrag.status == "offen":
+        return redirect(url_for("kunden.code"))
+    antwort = current_app.make_response(render_template("pruefung.html", firma=firma_daten()))
+    antwort.headers["Refresh"] = "2"
+    return antwort
 
 
 @bp.post("/abmelden")
@@ -953,10 +1026,9 @@ def konto_anfrage():
         je_konto = krypto.kennzahl("anfrage", str(k.kundennummer))
         if not text:
             flash("Bitte beschreiben Sie kurz, was Sie brauchen.")
-        elif bremse.gesperrt(je_konto, 5, 24 * 60):
+        elif not bremse.buche(je_konto, (5, 24 * 60)):
             flash("Heute sind schon mehrere Anfragen eingegangen. Bitte melden Sie sich direkt.")
         else:
-            bremse.merke(je_konto)
             melde("anfrage", kundennummer=k.kundennummer, betreff=betreff, text=text)
             db.session.commit()
             flash("Danke für Ihre Anfrage. Wir melden uns mit einem Angebot.")
@@ -974,6 +1046,7 @@ def konto_loeschen():
         return redirect(url_for("kunden.konto") + "#konto")
     melde("konto_geloescht", kundennummer=k.kundennummer)
     db.session.execute(Code.__table__.delete().where(Code.kundennummer == k.kundennummer))
+    db.session.execute(delete(Kontoantrag).where(Kontoantrag.kundennummer == k.kundennummer))
     db.session.delete(k)
     db.session.commit()
     session.clear()

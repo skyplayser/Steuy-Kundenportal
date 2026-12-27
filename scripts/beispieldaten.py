@@ -47,9 +47,11 @@ def nur_zum_ausprobieren(basis: str) -> None:
 
     host = urllib.parse.urlsplit(basis).hostname or ""
     try:
-        lokal = host == "localhost" or ipaddress.ip_address(host).is_private
+        adresse = ipaddress.ip_address(host)
+        # dieser Rechner selbst, oder das abgeschottete Netz des Containers (docker-compose.yml)
+        lokal = adresse.is_loopback or adresse in ipaddress.ip_network("172.31.250.0/29")
     except ValueError:
-        lokal = False
+        lokal = host == "localhost"
     if not lokal:
         sys.exit(
             "Beispieldaten gibt es nur für ein Portal auf diesem Rechner (feste Linkschlüssel)."

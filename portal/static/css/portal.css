@@ -42,6 +42,7 @@ h2 { font-size: 1.1rem; margin: 0 0 0.75rem; }
 .k-leise { color: var(--k-leise); font-size: 0.9rem; margin: 0; }
 .k-ok { color: var(--k-ok); font-weight: 600; }
 .k-warnung { color: var(--k-warnung); font-weight: 600; }
+.k-text { white-space: pre-line; overflow-wrap: anywhere; }
 
 .k-status {
   flex: none;

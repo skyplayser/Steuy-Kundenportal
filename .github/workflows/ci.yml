@@ -66,6 +66,16 @@ jobs:
           sys.exit('Das Portal erreicht $ziel')
           "
           done
+          # auch keine Namensauflösung: Darüber ließen sich sonst Daten hinausschmuggeln
+          docker compose exec -T portal python -c "
+          import socket, sys
+          socket.setdefaulttimeout(5)
+          try:
+              socket.getaddrinfo('example.com', 443)
+          except OSError:
+              sys.exit(0)
+          sys.exit('Das Portal kann Namen auflösen')
+          "
       - name: Kopplungsschlüssel liegt in der Datei, nicht im Protokoll
         run: |
           set -x

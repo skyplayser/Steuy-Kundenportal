@@ -135,12 +135,64 @@ def test_einrichten_und_wiederholen(umgebung):
 
 
 def test_eigene_seite_bleibt(umgebung):
+    """Die eigene Seite fasst das Skript nicht an. Seine Bausteine legt es trotzdem hin, samt
+    der Angabe zur Adresse von steuy: Ein „include“ in der eigenen Seite kann sie dann nutzen."""
+    seite = umgebung.ordner / "sites-available" / "kundenportal"
     eigen = f"server {{ listen {umgebung.port}; return 204; }}\n"
-    (umgebung.ordner / "sites-available" / "kundenportal").write_text(eigen)
-    lauf = umgebung.einrichten()
-    assert lauf.returncode == 3
-    assert (umgebung.ordner / "sites-available" / "kundenportal").read_text() == eigen
-    assert list((umgebung.ordner / "conf.d").iterdir()) == []
+    seite.write_text(eigen)
+    lauf = umgebung.einrichten(PORTAL_STEUY_ADRESSE="203.0.113.5")
+    assert lauf.returncode == 3 and "noch einmal ausführen" in lauf.stderr
+    assert seite.read_text() == eigen
+    assert (
+        "allow 203.0.113.5;"
+        in (umgebung.ordner / "snippets" / "kundenportal-steuy.conf").read_text()
+    )
+    seite.write_text(
+        f"server {{\n    listen {umgebung.port};\n    include snippets/kundenportal.conf;\n}}\n"
+    )
+    assert umgebung.einrichten().returncode == 0
+
+
+def test_abbruch_mittendrin_stellt_den_alten_stand_wieder_her(umgebung):
+    assert umgebung.einrichten(PORTAL_STEUY_ADRESSE="203.0.113.5").returncode == 0
+    regel = umgebung.ordner / "snippets" / "kundenportal-steuy.conf"
+    vorher = regel.read_text()
+    # nginx meldet einen Fehler: Die neue Angabe darf nicht stehen bleiben
+    kaputt = umgebung.ordner / "nginx-kaputt"
+    kaputt.write_text("#!/bin/sh\nexit 1\n")
+    kaputt.chmod(0o755)
+    lauf = umgebung.einrichten(PORTAL_STEUY_ADRESSE="198.51.100.1", NGINX_BIN=str(kaputt))
+    assert lauf.returncode == 1
+    assert regel.read_text() == vorher
+
+
+def test_verkuerzte_ipv6_adressen_teilen_sich_die_bremse(umgebung):
+    """nginx schreibt 2001:db8:1:0:0:0:0:5 als 2001:db8:1::5. Auch dann zählt das Netz."""
+    import re
+
+    assert umgebung.einrichten().returncode == 0
+    regel = (umgebung.ordner / "conf.d" / "kundenportal.conf").read_text()
+    muster = re.search(r'"~(\^\(\?<portal_netz>[^"]+)"', regel).group(1)
+    muster = muster.replace("(?<portal_netz>", "(?P<portal_netz>")
+
+    def netz(adresse):
+        return re.match(muster, adresse).group("portal_netz")
+
+    assert netz("2001:db8:1::5") == netz("2001:db8:1::ffff:1") == "2001:db8:1:"
+    assert netz("2001:db8:1:2:3:4:5:6") == netz("2001:db8:1:2::9") == "2001:db8:1:2:"
+    assert netz("2001:db8:1::5") != netz("2001:db8:2::5")
+
+
+def test_anders_geschriebene_kundenlinks_stehen_auch_nicht_im_protokoll(laufend):
+    for pfad in (
+        "/%62/GeheimerSchluessel42",
+        "//b/GeheimerSchluessel42",
+        "/b/GeheimerSchluessel42?x=1",
+    ):
+        laufend.frage(pfad)
+    time.sleep(0.3)
+    protokoll = (laufend.ordner / "logs" / "zugriff.log").read_text()
+    assert "GeheimerSchluessel42" not in protokoll and protokoll.count("/b/***") == 3
 
 
 def test_kunden_duerfen_nur_kleine_anfragen_schicken(laufend):
@@ -248,8 +300,16 @@ def test_umleitung_von_certbot_protokolliert_keine_kundenlinks(umgebung):
 
 
 def test_adresse_des_portals_kommt_aus_der_env(umgebung):
-    (umgebung.ordner / ".env").write_text("SECRET_KEY=x\nPORTAL_ADRESSE=172.30.9.2\n")
-    lauf = umgebung.einrichten(PORTAL_APP="")
-    assert lauf.returncode == 0, lauf.stderr
-    weiter = (umgebung.ordner / "snippets" / "kundenportal-weiterleitung.conf").read_text()
-    assert "proxy_pass http://172.30.9.2:8000;" in weiter
+    weiter = umgebung.ordner / "snippets" / "kundenportal-weiterleitung.conf"
+    # Alle Schreibweisen, die auch docker compose versteht
+    for zeile in (
+        "PORTAL_ADRESSE=172.30.9.2",
+        'PORTAL_ADRESSE="172.30.9.2"',
+        "PORTAL_ADRESSE='172.30.9.2'  # eigenes Netz",
+        "export PORTAL_ADRESSE = 172.30.9.2",
+    ):
+        (umgebung.ordner / ".env").write_text(f"SECRET_KEY=x\n{zeile}\n")
+        weiter.unlink(missing_ok=True)
+        lauf = umgebung.einrichten(PORTAL_APP="")
+        assert lauf.returncode == 0, lauf.stderr
+        assert "proxy_pass http://172.30.9.2:8000;" in weiter.read_text(), zeile

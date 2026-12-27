@@ -2,7 +2,7 @@
 
 Das Kundenportal zu [steuy](https://github.com/faolan-exe/Steuy), der selbst gehosteten Buchhaltung für Kleinunternehmer. Kunden öffnen hier ihre Belege, nehmen Angebote an, unterschreiben und melden Zahlungen. Das Portal läuft **getrennt von der Buchhaltung**: Es ist die einzige Stelle, die offen im Internet steht, und ein Einbruch ins Portal erreicht steuy nicht.
 
-> Status: frühe Fassung. Das Portal ist gebaut und getestet, die Anbindung in steuy folgt.
+> Status: frühe Fassung. Das Portal und die Anbindung in steuy sind gebaut und gegeneinander getestet.
 
 ## Was Kunden können
 
@@ -52,11 +52,11 @@ uv run pytest
 Lokal ansehen mit erfundenen Beispieldaten:
 
 ```sh
-SECRET_KEY=$(python3 -c "import secrets; print(secrets.token_hex(32))") PORTAL_KOPPLUNG=kopplung-nur-lokal-zum-ansehen-0123456789 PORTAL_NUR_HTTPS=0 uv run flask --app 'portal:create_app()' run --port 5090
+SECRET_KEY=$(python3 -c "import secrets; print(secrets.token_hex(32))") PORTAL_NUR_HTTPS=0 uv run flask --app 'portal:create_app()' run --port 5090
 ```
 
 ```sh
-uv run python scripts/beispieldaten.py http://localhost:5090 kopplung-nur-lokal-zum-ansehen-0123456789
+uv run python scripts/beispieldaten.py http://localhost:5090 "$(cat instance/kopplung)"
 ```
 
 ## Lizenz

@@ -52,6 +52,11 @@ def _privat(adresse: str | None) -> bool:
 
 def registriere(app: Flask) -> None:
     app.logger.addFilter(OhneLinkschluessel())
+    # auch das Protokoll des Anwendungsservers: Dort landet, was die Anwendung nicht fängt
+    for name in ("gunicorn.error", "werkzeug"):
+        protokoll = logging.getLogger(name)
+        if not any(isinstance(f, OhneLinkschluessel) for f in protokoll.filters):
+            protokoll.addFilter(OhneLinkschluessel())
     app.extensions["portal_proxy_vermutet"] = False
 
     @app.before_request

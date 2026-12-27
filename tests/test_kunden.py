@@ -8,7 +8,7 @@ from datetime import date, timedelta
 import pytest
 
 from portal import kunden
-from portal.modelle import Beleg, Code, Ereignis, Konto, Link, db
+from portal.modelle import Beleg, Ereignis, Konto, Link, db
 from tests.conftest import PDF, SCHLUESSEL, freischalten, lege_beleg, unterschrift
 
 AN = "angebot-" + SCHLUESSEL
@@ -284,28 +284,150 @@ def test_bezahlte_rechnung_ohne_meldung(client, steuy, kunde):
 # ---------- Konto anlegen und anmelden ----------
 
 
-def lege_konto_an(client, steuy):
+def quittiere(steuy):
+    """steuy hat alle Ereignisse verarbeitet."""
+    offen = steuy.ereignisse()
+    if offen:
+        steuy.ruf("POST", "/sync/v1/ereignisse/erledigt", {"bis": offen[-1]["nr"]})
+
+
+def beantworte_konto(steuy, ergebnis="angelegt"):
+    """Was steuy tut, wenn ein Kunde den Code für sein neues Konto eingetippt hat: prüfen
+    (hier: das gewünschte Ergebnis), Kunde mit Konto melden, den Vorgang beantworten."""
+    from tests.conftest import KUNDE
+
+    daten = ereignis(steuy, "konto_bestaetigen")
+    if ergebnis == "angelegt":
+        steuy.ruf("PUT", f"/sync/v1/kunden/{daten['kundennummer']}", {**KUNDE, "konto": True})
+    antwort = steuy.ruf(
+        "PUT",
+        f"/sync/v1/kunden/{daten['kundennummer']}/konto",
+        {"vorgang": daten["vorgang"], "ergebnis": ergebnis},
+    )
+    assert antwort.status_code == 200
+    quittiere(steuy)
+    return daten
+
+
+def lege_konto_an(client, steuy, code="12345678"):
+    """Der ganze Weg zum Konto: Link, Postleitzahl, „Konto anlegen“, Code eintippen, steuy
+    bestätigt. Den Code kennt das Portal nicht, es reicht die Eingabe nur weiter."""
     assert freischalten(client).headers["Location"].endswith(f"/b/{SCHLUESSEL}/konto")
     seite = client.get(f"/b/{SCHLUESSEL}/konto").get_data(as_text=True)
     assert "Kundenkonto anlegen" in seite and "Als Gast fortfahren" in seite
     assert "max@kunde.example" not in seite and "m•••@kunde.example" in seite
     antwort = client.post(f"/b/{SCHLUESSEL}/konto", data={"wahl": "konto"})
     assert antwort.headers["Location"].endswith("/code")
-    daten = ereignis(steuy, "code_versenden")
-    assert daten["kundennummer"] == 10001 and re.fullmatch(r"\d{8}", daten["code"])
-    return daten["code"]
+    bitte = ereignis(steuy, "code_versenden")
+    # Das Portal bittet nur um einen Code. Es erzeugt und kennt ihn nicht.
+    assert bitte["kundennummer"] == 10001 and bitte["zweck"] == "konto" and "code" not in bitte
+    antwort = client.post("/code", data={"code": f"{code[:4]} {code[4:]}"})
+    assert antwort.headers["Location"].endswith("/code/pruefung")
+    warten = client.get("/code/pruefung")
+    assert warten.status_code == 200 and warten.headers["Refresh"] == "2"
+    assert beantworte_konto(steuy)["code"] == code
+    return client.get("/code/pruefung")
 
 
 def test_konto_anlegen_nach_dem_link(app, client, steuy, rechnung):
-    code = lege_konto_an(client, steuy)
-    assert client.post("/code", data={"code": falscher(code)}).status_code == 401
-    antwort = client.post("/code", data={"code": f"{code[:4]} {code[4:]}"})
-    assert antwort.status_code == 302 and antwort.headers["Location"].endswith(f"/b/{SCHLUESSEL}")
-    assert "konto_angelegt" in arten(steuy)
+    antwort = lege_konto_an(client, steuy)
+    assert antwort.status_code == 302 and antwort.headers["Location"].endswith("/konto")
+    # Im Cookie steht während des Anlegens kein Kundenlink
+    assert SCHLUESSEL not in client.get_cookie("kundenportal").value
     seite = client.get("/konto").get_data(as_text=True)
     assert "Kundennummer 10001" in seite and "RE-2026-0042" in seite and "offen 119,00" in seite
     with app.app_context():
-        assert db.session.get(Konto, 10001) is not None and db.session.query(Code).count() == 0
+        from portal.modelle import Kontoantrag
+
+        assert db.session.get(Konto, 10001) is not None
+        assert db.session.query(Kontoantrag).count() == 0
+
+
+def test_falscher_kontocode_legt_kein_konto_an(app, client, steuy, rechnung):
+    """Ob der Code stimmt, entscheidet steuy. Sagt steuy „falsch“, gibt es kein Konto."""
+    freischalten(client)
+    client.post(f"/b/{SCHLUESSEL}/konto", data={"wahl": "konto"})
+    client.post("/code", data={"code": "00000000"})
+    beantworte_konto(steuy, "falsch")
+    antwort = client.get("/code/pruefung")
+    assert antwort.headers["Location"].endswith("/code")
+    assert "stimmt nicht" in client.get("/code").get_data(as_text=True)
+    assert client.get("/konto").status_code == 302
+    with app.app_context():
+        assert db.session.get(Konto, 10001) is None
+
+
+def test_hoechstens_fuenf_eingaben_je_kontovorgang(app, client, steuy, rechnung):
+    freischalten(client)
+    client.post(f"/b/{SCHLUESSEL}/konto", data={"wahl": "konto"})
+    for i in range(5):
+        adresse = {"REMOTE_ADDR": f"10.6.0.{i}"}
+        antwort = client.post("/code", data={"code": "00000000"}, environ_base=adresse)
+        assert antwort.headers["Location"].endswith("/code/pruefung")
+        beantworte_konto(steuy, "falsch")
+    assert client.post("/code", data={"code": "00000000"}).status_code == 401
+    assert "konto_bestaetigen" not in arten(steuy)
+
+
+def test_portal_allein_kann_kein_konto_anlegen(app, client, steuy, rechnung):
+    """Ohne die Antwort von steuy bleibt der Vorgang in der Prüfung: kein Konto, keine
+    Anmeldung. Auch eine Antwort zu einem fremden Vorgang ändert nichts."""
+    freischalten(client)
+    client.post(f"/b/{SCHLUESSEL}/konto", data={"wahl": "konto"})
+    client.post("/code", data={"code": "12345678"})
+    assert client.get("/code/pruefung").status_code == 200
+    antwort = steuy.ruf(
+        "PUT", "/sync/v1/kunden/10001/konto", {"vorgang": "x" * 24, "ergebnis": "angelegt"}
+    )
+    assert antwort.get_json() == {"ok": False}
+    assert client.get("/konto").status_code == 302
+    with app.app_context():
+        assert db.session.get(Konto, 10001) is None
+
+
+def test_pruefung_wartet_nicht_ewig(app, client, steuy, rechnung):
+    from portal.modelle import Kontoantrag
+
+    freischalten(client)
+    client.post(f"/b/{SCHLUESSEL}/konto", data={"wahl": "konto"})
+    client.post("/code", data={"code": "12345678"})
+    with app.app_context():
+        antrag = db.session.query(Kontoantrag).one()
+        antrag.geprueft_seit = antrag.geprueft_seit - timedelta(seconds=120)
+        db.session.commit()
+    antwort = client.get("/code/pruefung")
+    assert antwort.headers["Location"].endswith("/code")
+    assert "dauert gerade länger" in client.get("/code").get_data(as_text=True)
+
+
+def test_steuy_bestimmt_ob_es_ein_konto_gibt(app, steuy, rechnung):
+    """Der Kunde kommt mit „konto“: Das Portal legt das Konto an (z. B. nach einer
+    Neuinstallation). Ohne das Kennzeichen entfernt es das Konto."""
+    from tests.conftest import KUNDE
+
+    steuy.ruf("PUT", "/sync/v1/kunden/10001", {**KUNDE, "konto": True})
+    with app.app_context():
+        assert db.session.get(Konto, 10001) is not None
+    # Ohne die Angabe (ältere steuy-Version) bleibt das Konto
+    steuy.ruf("PUT", "/sync/v1/kunden/10001", KUNDE)
+    with app.app_context():
+        assert db.session.get(Konto, 10001) is not None
+    steuy.ruf("PUT", "/sync/v1/kunden/10001", {**KUNDE, "konto": False})
+    with app.app_context():
+        assert db.session.get(Konto, 10001) is None
+    # Ist für den Kunden kein Konto erlaubt, hilft auch das Kennzeichen nicht
+    steuy.ruf("PUT", "/sync/v1/kunden/10001", {**KUNDE, "konto_erlaubt": False, "konto": True})
+    with app.app_context():
+        assert db.session.get(Konto, 10001) is None
+
+
+def test_alles_entfernen_leert_das_portal(app, client, steuy, rechnung):
+    lege_konto_an(client, steuy)
+    assert steuy.ruf("DELETE", "/sync/v1/alles").status_code == 200
+    assert app.test_client().get(f"/b/{SCHLUESSEL}").status_code == 404
+    zustand = steuy.ruf("GET", "/sync/v1/zustand").get_json()
+    assert (zustand["belege"], zustand["kunden"], zustand["konten"], zustand["links"]) == (0,) * 4
+    assert client.get("/konto").status_code == 302
 
 
 def test_als_gast_fortfahren(client, steuy, rechnung):
@@ -317,7 +439,7 @@ def test_als_gast_fortfahren(client, steuy, rechnung):
 
 
 def test_konto_gibt_es_je_kundennummer_nur_einmal(app, client, steuy, rechnung):
-    client.post("/code", data={"code": lege_konto_an(client, steuy)})
+    lege_konto_an(client, steuy)
     zweiter = app.test_client()
     # Mit bestehendem Konto fragt das Portal nicht mehr, es geht direkt zum Beleg
     assert (
@@ -358,14 +480,14 @@ def anmelden(client, steuy, email="max@kunde.example", **mehr):
 def mit_konto(app, steuy):
     """Ein Kunde mit Konto, abgemeldet. Die Bremse für neue Codes ist zurückgesetzt."""
     client = app.test_client()
-    client.post("/code", data={"code": lege_konto_an(client, steuy)})
+    lege_konto_an(client, steuy)
     client.post("/abmelden")
     with app.app_context():
         from portal.modelle import Versuch
 
         db.session.query(Versuch).delete()
         db.session.commit()
-    steuy.ruf("POST", "/sync/v1/ereignisse/erledigt", {"bis": steuy.ereignisse()[-1]["nr"]})
+    quittiere(steuy)
 
 
 def test_anmelden_mit_code_ohne_passwort(app, steuy, rechnung):
@@ -402,69 +524,109 @@ def test_kunde_ohne_konto_bekommt_keinen_anmeldecode(app, steuy, rechnung):
     assert code is None
 
 
-def test_falsche_codes_sind_je_kunde_und_tag_begrenzt(app, steuy, rechnung):
-    """Gezählt wird je Kunde, nicht je Code: Neue Codes anzufordern bringt keine neuen
-    Versuche. Ist die Grenze erreicht, erfährt es der Inhaber über steuy."""
+def test_fuenf_eingaben_je_code_dann_ist_er_verbraucht(app, steuy, rechnung):
     mit_konto(app, steuy)
     client = app.test_client()
     _, code = anmelden(client, steuy)
-    for i in range(kunden.MAX_CODE_FEHLER):
+    for i in range(kunden.MAX_CODE_EINGABEN):
         adresse = {"REMOTE_ADDR": f"10.2.0.{i}"}
-        assert (
-            client.post("/code", data={"code": falscher(code)}, environ_base=adresse).status_code
-            == 401
-        )
-    assert "code_gesperrt" in arten(steuy)
+        antwort = client.post("/code", data={"code": falscher(code)}, environ_base=adresse)
+        assert antwort.status_code == 401
     assert client.post("/code", data={"code": code}).status_code == 401
     assert client.get("/konto").status_code == 302
-    with app.app_context():
-        from portal.modelle import Kunde
-
-        assert db.session.get(Kunde, 10001).code_fehler == kunden.MAX_CODE_FEHLER
 
 
-def test_bekanntes_geraet_laesst_sich_von_fremden_nicht_aussperren(app, steuy, rechnung):
-    """Wer nur die E-Mail-Adresse kennt, kann die Versuche des Tages verbrauchen. Der Browser
-    des Kunden, der schon einmal angemeldet war, hat eigene Grenzen und kommt weiter hinein."""
+def test_fremde_fehlversuche_sperren_den_kunden_nicht_aus(app, steuy, rechnung):
+    """Wer nur die E-Mail-Adresse kennt, kann Codes anfordern und falsch raten, so oft er will:
+    Er verbraucht nur die Versuche seiner eigenen Codes. Der Kunde meldet sich mit seinem Code
+    in seinem Browser an, auch von einem neuen Gerät."""
+    mit_konto(app, steuy)
+    kunde = app.test_client()
+    _, code = anmelden(kunde, steuy)
+    for i in range(3):
+        zurueck(app, 2)
+        fremd = app.test_client()
+        _, fremder_code = anmelden(fremd, steuy, environ_base={"REMOTE_ADDR": f"10.3.0.{i}"})
+        for _ in range(kunden.MAX_CODE_EINGABEN + 2):
+            fremd.post(
+                "/code",
+                data={"code": falscher(fremder_code)},
+                environ_base={"REMOTE_ADDR": f"10.3.0.{i}"},
+            )
+    assert kunde.post("/code", data={"code": code}).headers["Location"].endswith("/konto")
+
+
+def test_code_gilt_nur_im_browser_der_ihn_angefordert_hat(app, steuy, rechnung):
+    """Zwei Browser fordern für denselben Kunden je einen Code an. Jeder Code geht nur dort,
+    wo er angefordert wurde: Ein Fremder kann mit „seinem“ Code nicht die Anmeldung des Kunden
+    abschließen und umgekehrt."""
+    mit_konto(app, steuy)
+    kunde, fremd = app.test_client(), app.test_client()
+    _, code_kunde = anmelden(kunde, steuy)
+    zurueck(app, 2)
+    _, code_fremd = anmelden(fremd, steuy, environ_base={"REMOTE_ADDR": "10.3.1.1"})
+    assert code_kunde and code_fremd and code_kunde != code_fremd
+    # Beide Mails gehen raus: Jeder Browser braucht seinen eigenen Code
+    codes = [e["daten"]["code"] for e in steuy.ereignisse() if e["art"] == "code_versenden"]
+    assert codes == [code_kunde, code_fremd]
+    assert kunde.post("/code", data={"code": code_fremd}).status_code == 401
+    assert fremd.post("/code", data={"code": code_kunde}).status_code == 401
+    assert kunde.post("/code", data={"code": code_kunde}).headers["Location"].endswith("/konto")
+
+
+def test_bekanntes_geraet_bekommt_auch_dann_einen_code(app, steuy, rechnung):
+    """Fremde können die Codes für neue Geräte für heute aufbrauchen. Der Browser des Kunden,
+    der schon einmal angemeldet war, hat eigene Grenzen und kommt weiter hinein."""
     eigener = app.test_client()
-    eigener.post("/code", data={"code": lege_konto_an(eigener, steuy)})
+    lege_konto_an(eigener, steuy)
     eigener.post("/abmelden")
     with app.app_context():
         from portal.modelle import Versuch
 
         db.session.query(Versuch).delete()
         db.session.commit()
-    steuy.ruf("POST", "/sync/v1/ereignisse/erledigt", {"bis": steuy.ereignisse()[-1]["nr"]})
-    fremd = app.test_client()
-    _, fremder_code = anmelden(fremd, steuy)
-    for i in range(kunden.MAX_CODE_FEHLER):
-        fremd.post(
-            "/code",
-            data={"code": falscher(fremder_code)},
-            environ_base={"REMOTE_ADDR": f"10.3.0.{i}"},
-        )
+    quittiere(steuy)
     for i in range(kunden.MAX_CODES_STUNDE):
         zurueck(app, 2)  # die Minutensperre überspringen, die Stundengrenze bleibt
         anmelden(app.test_client(), steuy, environ_base={"REMOTE_ADDR": f"10.4.0.{i}"})
     assert anmelden(app.test_client(), steuy)[1] is None  # für Fremde ist jetzt Schluss
     _, code = anmelden(eigener, steuy)
     assert code, "das bekannte Gerät bekommt trotz verbrauchter Grenze einen Code"
+    assert ereignis_mit_code(steuy, code)["geraet_bekannt"] is True
     assert eigener.post("/code", data={"code": code}).headers["Location"].endswith("/konto")
 
 
-def test_neuer_code_macht_den_alten_nicht_wertlos(app, steuy, rechnung):
-    """Fordert ein Fremder einen Code an, bleibt der des Kunden gültig."""
-    mit_konto(app, steuy)
-    client = app.test_client()
-    _, code = anmelden(client, steuy)
-    zurueck(app, 2)
-    _, fremder = anmelden(app.test_client(), steuy)
-    assert fremder and fremder != code
-    # steuy verschickt nur den neuesten: Der überholte wartet nicht mehr auf Abholung
-    assert [e["daten"]["code"] for e in steuy.ereignisse() if e["art"] == "code_versenden"] == [
-        fremder
-    ]
-    assert client.post("/code", data={"code": code}).headers["Location"].endswith("/konto")
+def test_neue_mailadresse_macht_bekannte_geraete_zu_fremden(app, steuy, rechnung):
+    from tests.conftest import KUNDE
+
+    eigener = app.test_client()
+    lege_konto_an(eigener, steuy)
+    eigener.post("/abmelden")
+    with (
+        app.app_context(),
+        app.test_request_context(
+            headers={"Cookie": f"portal-geraet={eigener.get_cookie('portal-geraet').value}"}
+        ),
+    ):
+        assert kunden._geraet_kennt(10001) is True
+    steuy.ruf(
+        "PUT", "/sync/v1/kunden/10001", {**KUNDE, "konto": True, "email": "neu@kunde.example"}
+    )
+    with (
+        app.app_context(),
+        app.test_request_context(
+            headers={"Cookie": f"portal-geraet={eigener.get_cookie('portal-geraet').value}"}
+        ),
+    ):
+        assert kunden._geraet_kennt(10001) is False
+
+
+def ereignis_mit_code(steuy, code):
+    return next(
+        e["daten"]
+        for e in steuy.ereignisse()
+        if e["art"] == "code_versenden" and e["daten"].get("code") == code
+    )
 
 
 def test_hoechstens_zehn_codes_am_tag(app, steuy, rechnung):
@@ -509,18 +671,14 @@ def test_altes_cookie_gilt_nach_neu_angelegtem_konto_nicht(app, steuy, rechnung)
     from tests.conftest import KUNDE
 
     client = app.test_client()
-    client.post("/code", data={"code": lege_konto_an(client, steuy)})
+    lege_konto_an(client, steuy)
     assert client.get("/konto").status_code == 200
     altes = client.get_cookie("kundenportal").value
+    # steuy nimmt das Konto zurück und gibt es später wieder frei
     steuy.ruf("PUT", "/sync/v1/kunden/10001", {**KUNDE, "konto_erlaubt": False})
-    steuy.ruf("PUT", "/sync/v1/kunden/10001", KUNDE)
+    steuy.ruf("PUT", "/sync/v1/kunden/10001", {**KUNDE, "konto": True})
     with app.app_context():
-        from portal.modelle import Versuch
-
-        db.session.query(Versuch).delete()
-        db.session.commit()
-    neuer = app.test_client()
-    neuer.post("/code", data={"code": lege_konto_an(neuer, steuy)})
+        assert db.session.get(Konto, 10001) is not None
     dieb = app.test_client()
     dieb.set_cookie("kundenportal", altes, domain="localhost")
     assert dieb.get("/konto").status_code == 302
@@ -798,7 +956,7 @@ def test_unterschrift_mit_textbloecken_wird_gesaeubert_nicht_ausgepackt():
 
 def test_riesige_belegnummer_im_konto_ist_einfach_nicht_gefunden(app, steuy, rechnung):
     client = app.test_client()
-    client.post("/code", data={"code": lege_konto_an(client, steuy)})
+    lege_konto_an(client, steuy)
     assert client.get("/konto/beleg/999999999999999999999999999999").status_code == 404
 
 
@@ -862,3 +1020,106 @@ def test_portal_bemerkt_nicht_eingetragenen_proxy(app, steuy, client):
     kopf = {"X-Portal-Gegenstelle": "10.0.0.5", "X-Portal-Vorher": "198.51.100.7"}
     client.get("/", headers=kopf, environ_base={"REMOTE_ADDR": "10.0.0.5"})
     assert steuy.ruf("GET", "/sync/v1/zustand").get_json()["proxy_vermutet"] is True
+
+
+# ---------- Prüfrunde 2 ----------
+
+
+def test_nur_annehmen_oder_ablehnen_ist_eine_entscheidung(app, client, steuy, angebot):
+    """Fehlt die Angabe oder steht etwas anderes darin, ist das keine Ablehnung."""
+    freischalten(client, AN)
+    kennzeichen = stand(client)
+    for wahl in (None, "Annehmen", "", "ja"):
+        daten = {"stand": kennzeichen, "name": "Max", "verbindlich": "ja"}
+        if wahl is not None:
+            daten["entscheidung"] = wahl
+        assert client.post(f"/b/{AN}/entscheiden", data=daten).status_code == 422
+    assert "angebot_entschieden" not in arten(steuy)
+    with app.app_context():
+        assert db.session.get(Beleg, 2).entschieden is None
+
+
+def test_postleitzahl_mit_laenderkennzeichen_im_beleg(client, steuy, kunde):
+    lege_beleg(steuy, empfaenger_plz="D-50667")
+    assert freischalten(client, plz="50668").status_code == 401
+    assert freischalten(client, plz="50667").status_code == 302
+
+
+def test_postleitzahl_sperre_wird_genau_einmal_gemeldet(app, client, steuy, rechnung):
+    for i in range(kunden.MAX_PLZ_FEHLER + 3):
+        freischalten(client, plz=str(10000 + i), environ_base={"REMOTE_ADDR": f"10.1.0.{i}"})
+    assert arten(steuy).count("plz_gesperrt") == 1
+
+
+def test_zaehler_bucht_in_einem_schritt(app):
+    from portal import bremse
+
+    with app.app_context():
+        ergebnisse = [bremse.buche("probe", (3, 60), (5, 24 * 60)) for _ in range(6)]
+        assert ergebnisse == [True, True, True, False, False, False]
+        assert bremse.anzahl("probe", 60) == 3
+
+
+def test_jeder_abruf_bekommt_eine_neue_ereignisnummer(app, client, steuy, rechnung):
+    """Sonst sähe steuy spätere Abrufe nicht mehr, wenn es das erste Ereignis schon gelesen,
+    aber noch nicht quittiert hat."""
+    freischalten(client)
+    client.get(f"/b/{SCHLUESSEL}")
+    erste = [e["nr"] for e in steuy.ereignisse() if e["art"] == "abruf"]
+    client.get(f"/b/{SCHLUESSEL}")
+    zweite = [e["nr"] for e in steuy.ereignisse() if e["art"] == "abruf"]
+    assert len(erste) == len(zweite) == 1 and zweite[0] > erste[0]
+
+
+def test_fehlerseite_ohne_datenbank_bleibt_in_der_anwendung(app, client, rechnung, monkeypatch):
+    """Scheitert auch die Fehlerseite, kommt eine schlichte Seite. Der Fehler verlässt die
+    Anwendung nicht, sonst stünde die Adresse mit dem Linkschlüssel im Protokoll des Servers."""
+
+    def kaputt():
+        raise RuntimeError("Datenbank weg")
+
+    monkeypatch.setattr(kunden, "firma_daten", kaputt)
+    antwort = client.get("/b/gibt-es-nicht")
+    assert antwort.status_code in (404, 500)
+    assert "nicht geklappt" in antwort.get_data(as_text=True)
+
+
+def test_altes_datenschema_wird_verworfen_und_neu_angelegt(tmp_path):
+    """Nach einem Update mit geänderten Tabellen beginnt das Portal leer (steuy überträgt von
+    selbst alles neu). Die Kennung der Installation ist danach eine andere."""
+    from sqlalchemy import text
+
+    from portal import create_app
+    from portal.config import TestConfig
+    from portal.modelle import Kunde, Notiz
+
+    class Datei(TestConfig):
+        SQLALCHEMY_DATABASE_URI = f"sqlite:///{tmp_path / 'portal.sqlite'}"
+
+    erste = create_app(Datei)
+    with erste.app_context():
+        db.session.add(Kunde(nummer=1, name="Alt"))
+        db.session.get(Notiz, "schema").wert = "0"
+        db.session.execute(text("CREATE TABLE gibt_es_nicht_mehr (x INTEGER)"))
+        db.session.commit()
+        db.session.remove()
+        db.engine.dispose()
+    zweite = create_app(Datei)
+    with zweite.app_context():
+        assert db.session.query(Kunde).count() == 0
+        from portal import SCHEMA
+
+        assert db.session.get(Notiz, "schema").wert == SCHEMA
+        db.session.remove()
+        db.engine.dispose()
+    # Ein weiterer Start lässt alles stehen
+    dritte = create_app(Datei)
+    with dritte.app_context():
+        db.session.add(Kunde(nummer=2, name="Neu"))
+        db.session.commit()
+        db.session.remove()
+        db.engine.dispose()
+    with create_app(Datei).app_context():
+        assert db.session.query(Kunde).count() == 1
+        db.session.remove()
+        db.engine.dispose()

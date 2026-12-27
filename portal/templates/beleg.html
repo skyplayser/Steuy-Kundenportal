@@ -125,7 +125,7 @@
   <h2>Zahlungen</h2>
   <ul class="k-liste">
     {% for zahlung in b.zahlungen %}
-    <li>{{ zahlung.datum | datum }}: {{ zahlung.betrag_cent | euro }}{% if zahlung.art %} <span class="k-leise">({{ zahlung.art }})</span>{% endif %}</li>
+    <li>{{ zahlung.datum | datum }}: {{ zahlung.betrag_cent | euro }}</li>
     {% endfor %}
   </ul>
 </section>

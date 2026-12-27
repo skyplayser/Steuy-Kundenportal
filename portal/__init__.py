@@ -30,6 +30,13 @@ class Anfrage(Request):
         raise AttributeError("Die Größe regelt portal/__init__.py.")
 
 
+SCHLICHT = (
+    "<!doctype html><html lang=de><meta charset=utf-8><title>Das hat nicht geklappt</title>"
+    "<p>Das hat gerade nicht geklappt. Bitte versuchen Sie es in ein paar Minuten noch einmal.</p>"
+)
+SCHEMA = "3"  # hochzählen, wenn sich Tabellen ändern
+
+
 def _eigen(fehler: HTTPException) -> bool:
     return bool(fehler.description) and fehler.description != type(fehler).description
 
@@ -66,7 +73,7 @@ def create_app(config: type[Config] = Config) -> Flask:
 
     with app.app_context():
         _sqlite_einstellen()
-        db.create_all()
+        _tabellen_anlegen()
 
     @app.get("/gesund")
     def gesund():
@@ -79,6 +86,23 @@ def create_app(config: type[Config] = Config) -> Flask:
     def fehlerseite(fehler: HTTPException):
         if request.path.startswith("/sync/"):
             return jsonify(fehler=fehler.description or fehler.name), fehler.code
+        try:
+            return _fehlerseite(fehler)
+        except Exception:  # noqa: BLE001 - die Fehlerseite selbst darf nie scheitern
+            # z. B. Datenbank gerade nicht lesbar. Ohne das hier verließe der Fehler die
+            # Anwendung, und der Webserver schriebe die Adresse samt Linkschlüssel ins Protokoll.
+            db.session.rollback()
+            return SCHLICHT, fehler.code or 500, {"Content-Type": "text/html; charset=utf-8"}
+
+    @app.errorhandler(Exception)
+    def unerwartet(fehler: Exception):
+        db.session.rollback()
+        app.logger.error("Unerwarteter Fehler: %s", type(fehler).__name__, exc_info=fehler)
+        if request.path.startswith("/sync/"):
+            return jsonify(fehler="Interner Fehler"), 500
+        return SCHLICHT, 500, {"Content-Type": "text/html; charset=utf-8"}
+
+    def _fehlerseite(fehler: HTTPException):
         return (
             render_template(
                 "fehler.html",
@@ -92,6 +116,34 @@ def create_app(config: type[Config] = Config) -> Flask:
         )
 
     return app
+
+
+def _tabellen_anlegen() -> None:
+    """Legt die Tabellen an. Passen vorhandene Tabellen nicht zu dieser Version, werden sie
+    verworfen und neu angelegt: Das Portal hält nur eine Kopie. steuy bemerkt das leere Portal
+    und überträgt von selbst alles noch einmal, auch welche Kunden ein Konto haben. Der
+    Kopplungsschlüssel liegt in einer eigenen Datei und bleibt."""
+    from sqlalchemy import inspect, text
+
+    from portal.modelle import Notiz
+
+    vorhanden = inspect(db.engine).get_table_names()
+    stand = None
+    if "notiz" in vorhanden:
+        eintrag = db.session.get(Notiz, "schema")
+        stand = eintrag.wert if eintrag else None
+    if vorhanden and stand != SCHEMA:
+        db.session.remove()
+        db.drop_all()
+        # auch Tabellen, die es in dieser Version nicht mehr gibt
+        for name in inspect(db.engine).get_table_names():
+            if name != "sqlite_sequence":
+                db.session.execute(text(f'DROP TABLE IF EXISTS "{name}"'))
+        db.session.commit()
+    db.create_all()
+    if db.session.get(Notiz, "schema") is None:
+        db.session.add(Notiz(name="schema", wert=SCHEMA))
+        db.session.commit()
 
 
 def _sqlite_einstellen() -> None:
