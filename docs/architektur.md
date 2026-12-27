@@ -11,7 +11,7 @@ Kunde ──https──▶ Kundenportal ◀──https── steuy (Buchhaltung,
 
 - **Nur steuy baut Verbindungen auf.** Es schiebt freigegebene Belege ins Portal und holt ab, was Kunden dort getan haben. Das Portal hat keine Zugangsdaten für steuy und braucht dessen Adresse nicht. (Der Webserver davor sieht sie bei jedem Abgleich, und wer `/sync/` auf die Adresse von steuy beschränkt, trägt sie dort ein. Das ist die Adresse, unter der steuy ins Internet geht, kein Zugang.)
 - **Das Portal ruft nie nach draußen, und es kann es auch nicht.** Kein Mailversand, keine Abrufe, keine Datenbank außerhalb des Containers. Der Container hängt in einem abgeschotteten Netz ohne Weg ins Internet oder ins eigene Netz; erreichbar ist er nur für den Webserver auf demselben Rechner. Das Portal kann auch auf einem gemieteten Server stehen.
-- **Das Portal hält nur eine Kopie** dessen, was Kunden sehen dürfen: Belege, die verschickt wurden, und für Kunden mit Konto ihre Rechnungen, Angebote und Zahlungen. Entwürfe, Ausgaben, Auswertungen und andere Kunden sind dort nie.
+- **Das Portal hält nur eine Kopie** dessen, was Kunden sehen dürfen: Belege mit einem Kundenlink (er entsteht in steuy mit dem Versand, schon beim Öffnen des Versanddialogs, oder von Hand) und für Kunden mit Konto ihre Rechnungen, Angebote und Zahlungen. Entwürfe, Ausgaben, Auswertungen und andere Kunden sind dort nie.
 - **steuy traut dem Portal nicht.** Alles, was von dort kommt, ist eine Eingabe von außen: geprüft, begrenzt, nie ausgeführt. Eine Zahlungsmeldung ist nur ein Hinweis, gebucht wird in steuy von Hand. Eine Annahme gilt nur für ein Angebot, das in steuy offen ist.
 
 ### Was ein Angreifer mit einem gehackten Portal kann und was nicht
@@ -20,11 +20,13 @@ Kunde ──https──▶ Kundenportal ◀──https── steuy (Buchhaltung,
 |---|---|
 | die Kopien der freigegebenen Belege lesen | steuy oder das eigene Netz erreichen |
 | Kundenaktionen vortäuschen (Angebot annehmen, Zahlung melden) | Buchungen anlegen, ändern oder löschen |
-| Anmeldecodes anfordern (steuy verschickt nur feste Texte an bekannte Kundenadressen, begrenzt) | Mails mit eigenem Inhalt verschicken |
-| sehen, was im Portal liegt: Belege, die verschickt wurden, und die Belege von Kunden mit Konto | ein Kundenkonto vortäuschen, um an die übrigen Belege eines Kunden zu kommen |
+| Anmeldecodes anfordern (steuy verschickt nur feste Texte an bekannte Kundenadressen, begrenzt) | Mails an Kunden mit eigenem Inhalt verschicken. (Mails an den Inhaber zitieren, was ein Kunde eingetippt hat, als Zitat gekennzeichnet.) |
+| sehen, was im Portal liegt: Belege mit Kundenlink und die Belege von Kunden mit Konto | ein Kundenkonto vortäuschen, um an die übrigen Belege eines Kunden zu kommen |
 | das Portal lahmlegen | die Buchhaltung lahmlegen |
 
-Deshalb meldet steuy jede Entscheidung und jedes neue Kundenkonto per Mail an den Inhaber, und in steuy lässt sich das Portal mit einem Klick trennen (steuy leert es dabei).
+Deshalb meldet steuy jede übernommene Entscheidung und jedes neue Kundenkonto per Mail an den Inhaber, und in steuy lässt sich das Portal mit einem Klick trennen (steuy leert es dabei). Wird ein Portal neu verbunden, leert steuy es vor der ersten Übertragung: Dort bleibt nichts liegen, was steuy nicht selbst hingelegt hat.
+
+Meldungen nimmt steuy nur zu Kunden an, die es selbst ins Portal gelegt hat. Eine Kundennummer zu erraten bringt nichts.
 
 Für alles, was aus dem Portal kommt, hat steuy eigene Obergrenzen je Kunde, je Beleg und insgesamt. Ein Portal in fremder Hand kann steuy deshalb weder mit Mails noch mit Daten fluten; kommen sehr viele ungültige Meldungen, hält steuy die Verbindung an und sagt dem Inhaber Bescheid. Jeder Aufruf von steuy hat eine harte Gesamtfrist: Ein Portal, das nicht oder nur tröpfelnd antwortet, hält in steuy nichts auf.
 
@@ -85,12 +87,12 @@ steuy wartet in einer Schleife auf Ereignisse. So kommen Kundenaktionen nach Sek
 
 **Anmelden ohne Passwort:** Der Kunde gibt seine E-Mail-Adresse ein und bekommt einen Code. Den Code erzeugt das Portal, die Mail verschickt steuy. Das Portal hat keine Mail-Zugangsdaten und speichert keine Passwörter.
 
-**Konto anlegen:** Hier erzeugt und prüft steuy den Code, nicht das Portal. Ein neues Konto öffnet dem Portal alle Belege dieses Kunden, auch die nie verschickten. Das darf nur geschehen, wenn wirklich der Kunde vor dem Bildschirm sitzt, also jemand, der die Mail an die hinterlegte Adresse lesen kann. Das Portal kennt den Code nie: Es reicht nur weiter, was der Kunde eintippt, und zeigt für ein, zwei Sekunden „Wir prüfen Ihren Code“, bis steuy geantwortet hat. Ob es zu einem Kunden ein Konto gibt, bestimmt allein steuy und teilt es dem Portal mit jedem Kundenstand mit. Nach einer Neuinstallation des Portals sind die Konten deshalb von selbst wieder da.
+**Konto anlegen:** Hier erzeugt und prüft steuy den Code, nicht das Portal. Ein neues Konto öffnet dem Portal alle Belege dieses Kunden, auch die nie verschickten. Das darf nur geschehen, wenn wirklich der Kunde vor dem Bildschirm sitzt, also jemand, der die Mail an die hinterlegte Adresse lesen kann. Das Portal kennt den Code nie: Es reicht nur weiter, was der Kunde eintippt, und zeigt für ein, zwei Sekunden „Wir prüfen Ihren Code“, bis steuy geantwortet hat. Es gilt immer nur der neueste Code, mit fünf Eingaben. Ob es zu einem Kunden ein Konto gibt, bestimmt allein steuy und teilt es dem Portal mit jedem Kundenstand mit. Nach einer Neuinstallation des Portals sind die Konten deshalb von selbst wieder da.
 
 ## Schutz im Portal selbst
 
 - Kundenlink: 192 Bit Zufall, im Portal liegt nur die Prüfsumme. Postleitzahl als zweite Hürde, nach 20 falschen Eingaben ist der Link dauerhaft gesperrt. Gefragt wird die Postleitzahl des Belegs, sonst die des Kunden. Kennt steuy zu beiden keine, gibt es keine Abfrage: Dann schützt allein der Link.
-- Anmeldecode: acht Ziffern, zehn Minuten gültig. Er gilt nur in dem Browser, der ihn angefordert hat, und verträgt fünf Eingaben, gezählt in einem Schritt der Datenbank, bevor verglichen wird. Je Kunde gibt es höchstens einen neuen Code je Minute, fünf je Stunde und zehn am Tag. Wer raten will, hat damit höchstens fünfzig Versuche am Tag bei hundert Millionen Möglichkeiten.
+- Anmeldecode: acht Ziffern, zehn Minuten gültig. Er gilt nur in dem Browser, der ihn angefordert hat, und verträgt fünf Eingaben, gezählt in einem Schritt der Datenbank, bevor verglichen wird. Je Kunde gibt es höchstens einen neuen Code je Minute, fünf je Stunde und zehn am Tag. steuy hat zusätzlich eigene Grenzen für alle Kunden zusammen (getrennt für Anmeldung von neuen Geräten, von bekannten Geräten und für neue Konten). Wer raten will, hat damit höchstens fünfzig Versuche am Tag bei hundert Millionen Möglichkeiten.
 - Falsche Eingaben treffen nur den eigenen Code. Wer bloß die E-Mail-Adresse eines Kunden kennt, kann ihn so nicht aussperren. Er kann die Codes für **neue** Geräte für den Tag aufbrauchen (der Kunde bekommt dann bis zu zehn unerwünschte Mails). Ein Browser, der bei diesem Kunden schon angemeldet war, hat eigene Grenzen und kommt weiter hinein, im Portal wie beim Mailversand in steuy. Ein neu angeforderter Code macht einen noch gültigen älteren nicht wertlos.
 - Unbekannte Adressen bekommen dieselbe Antwort, denselben nächsten Schritt und dasselbe Cookie wie bekannte. Im Cookie steht bei der Anmeldung keine Kundennummer und nie ein Kundenlink.
 - Sitzung: Cookie nur über https, nicht für Skripte lesbar, mit dem Vorsatz `__Host-` (keine Nachbarseite kann es unterschieben), SameSite=Lax (der Klick aus der Webmail meldet niemanden ab). Abmelden, eine neue E-Mail-Adresse und das Zurückziehen des Kontos beenden alle Sitzungen; ein neu angelegtes Konto macht kein altes Cookie wieder gültig. Mit einer neuen E-Mail-Adresse gilt auch kein Browser mehr als „schon einmal angemeldet“.

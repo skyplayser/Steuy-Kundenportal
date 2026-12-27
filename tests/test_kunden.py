@@ -1123,3 +1123,37 @@ def test_altes_datenschema_wird_verworfen_und_neu_angelegt(tmp_path):
         assert db.session.query(Kunde).count() == 1
         db.session.remove()
         db.engine.dispose()
+
+
+# ---------- Prüfrunde 3 ----------
+
+
+def test_spaete_antwort_von_steuy_fuehrt_trotzdem_ins_konto(app, client, steuy, rechnung):
+    """steuy antwortet erst, nachdem das Portal das Warten aufgegeben hat. Das Konto gibt es
+    dann: Der Kunde soll nicht mit „Code stimmt nicht“ davorstehen."""
+    from portal.modelle import Kontoantrag
+
+    freischalten(client)
+    client.post(f"/b/{SCHLUESSEL}/konto", data={"wahl": "konto"})
+    client.post("/code", data={"code": "12345678"})
+    with app.app_context():
+        antrag = db.session.query(Kontoantrag).one()
+        antrag.geprueft_seit = antrag.geprueft_seit - timedelta(seconds=120)
+        db.session.commit()
+    assert client.get("/code/pruefung").headers["Location"].endswith("/code")
+    beantworte_konto(steuy)  # jetzt erst
+    antwort = client.get("/code")
+    assert antwort.headers["Location"].endswith("/code/pruefung")
+    assert client.get("/code/pruefung").headers["Location"].endswith("/konto")
+    assert client.get("/konto").status_code == 200
+
+
+def test_neue_mailadresse_beendet_auch_das_anlegen_eines_kontos(app, client, steuy, rechnung):
+    from portal.modelle import Kontoantrag
+    from tests.conftest import KUNDE
+
+    freischalten(client)
+    client.post(f"/b/{SCHLUESSEL}/konto", data={"wahl": "konto"})
+    steuy.ruf("PUT", "/sync/v1/kunden/10001", {**KUNDE, "email": "neu@kunde.example"})
+    with app.app_context():
+        assert db.session.query(Kontoantrag).count() == 0

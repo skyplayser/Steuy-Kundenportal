@@ -802,6 +802,7 @@ def _pruefe_code(kunde: Kunde, eingabe: str, kennzeichen) -> bool:
             .where(meine, Code.gueltig_bis > jetzt(), Code.versuche < MAX_CODE_EINGABEN)
             .values(versuche=Code.versuche + 1)
             .returning(Code.code_hash)
+            .execution_options(synchronize_session=False)
         )
         .scalars()
         .all()
@@ -825,6 +826,11 @@ def code():
         return redirect(
             url_for("kunden.anmelden") if firma.konten_erlaubt else url_for("kunden.start")
         )
+    if offen.get("zweck") == "konto":
+        antrag = db.session.get(Kontoantrag, str(offen.get("vorgang")))
+        if antrag is not None and antrag.status == "angelegt":
+            # steuy hat inzwischen bestätigt (die Antwort kam spät): direkt ins Konto
+            return redirect(url_for("kunden.code_pruefung"))
     fehler = None
     if request.method == "POST":
         eingabe = "".join(z for z in request.form.get("code", "") if z.isdigit())[:CODE_STELLEN]
@@ -848,7 +854,10 @@ def code():
                     .values(
                         eingaben=Kontoantrag.eingaben + 1, status="pruefung", geprueft_seit=jetzt()
                     )
+                    # allein die Datenbank entscheidet, nicht ein schon geladenes Objekt
+                    .execution_options(synchronize_session=False)
                 ).rowcount
+                db.session.expire_all()
             if weitergereicht:
                 antrag = db.session.get(Kontoantrag, offen["vorgang"])
                 melde(

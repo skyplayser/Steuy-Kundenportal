@@ -314,6 +314,7 @@ def kunde_setzen(nummer: int):
         # Andere Adresse: Wer noch über die alte angemeldet ist oder dorthin einen Code
         # bekommen hat, ist draußen
         db.session.execute(delete(Code).where(Code.kundennummer == nummer))
+        db.session.execute(delete(Kontoantrag).where(Kontoantrag.kundennummer == nummer))
         if konto is not None:
             konto.sitzung_version += 1
             konto.geraete_wert = secrets.token_hex(16)
@@ -331,8 +332,16 @@ def konto_ergebnis(nummer: int):
     if ergebnis not in ("angelegt", "falsch"):
         abort(400, "ergebnis: angelegt oder falsch erwartet.")
     antrag = db.session.get(Kontoantrag, vorgang)
-    if antrag is None or antrag.kundennummer != nummer or antrag.status != "pruefung":
-        return jsonify(ok=False)  # abgelaufen oder schon beantwortet
+    # Auch eine späte Antwort zählt (der Vorgang steht dann wieder auf „offen“): Hat steuy das
+    # Konto angelegt, soll der Kunde nicht mit „Code stimmt nicht“ davorstehen.
+    if (
+        antrag is None
+        or antrag.kundennummer != nummer
+        or antrag.status not in ("pruefung", "offen")
+    ):
+        return jsonify(ok=False)  # unbekannt oder schon beantwortet
+    if antrag.status == "offen" and ergebnis == "falsch":
+        return jsonify(ok=False)  # der Kunde tippt gerade schon neu
     if ergebnis == "angelegt":
         kunde = db.session.get(Kunde, nummer)
         if kunde is None or not kunde.konto_erlaubt or not kunde.email:

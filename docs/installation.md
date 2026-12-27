@@ -107,7 +107,7 @@ Danach den neuen Schlüssel anzeigen (siehe oben) und in steuy eintragen. Der al
 
 ## Sicherung
 
-Das Portal hält nur eine Kopie: Belege und Kunden schiebt steuy jederzeit neu hinein. Zu sichern lohnt sich nur die `.env`. Geht das Portal verloren, installierst du es neu, koppelst es neu, und steuy überträgt von selbst alles noch einmal. Kundenkonten legen die Kunden dann neu an.
+Das Portal hält nur eine Kopie: Belege und Kunden schiebt steuy jederzeit neu hinein. Zu sichern lohnt sich nur die `.env`. Geht das Portal verloren, installierst du es neu, koppelst es neu, und steuy überträgt von selbst alles noch einmal, auch welche Kunden ein Konto haben. Kunden müssen sich danach nur neu anmelden.
 
 ## Wenn etwas nicht klappt
 

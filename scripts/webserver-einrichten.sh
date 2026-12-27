@@ -56,6 +56,12 @@ adressen() {
     done
 }
 
+neu_laden() {
+    [ "${NGINX_NEU_LADEN:-1}" = "1" ] || return 0
+    systemctl enable nginx > /dev/null 2>&1 || true
+    systemctl reload nginx 2> /dev/null || systemctl restart nginx
+}
+
 command -v "$NGINX_BIN" > /dev/null 2>&1 || fehler "nginx ist nicht installiert."
 ADRESSE="${PORTAL_ADRESSE:-$(aus_env PORTAL_ADRESSE)}"
 APP="${PORTAL_APP:-${ADRESSE:-172.31.250.2}:8000}"
@@ -96,6 +102,8 @@ aufraeumen() {
     rm -rf "$SICHER"
 }
 trap aufraeumen EXIT
+# Abbruch von außen (Strg+C, kill) läuft über denselben Weg
+trap 'exit 130' INT TERM HUP
 
 # ---------- Wer darf /sync/ aufrufen (bleibt erhalten) ----------
 offen_fuer_alle() {
@@ -168,7 +176,7 @@ limit_conn_zone \$portal_absender zone=portal_verbindungen:10m;
 # nginx ihn versteht (\$uri): So hilft es nicht, ihn anders zu schreiben (/%62/…, //b/…).
 map \$uri \$portal_adresse {
     default \$uri;
-    "~^/b/[^/]+(?<portal_rest>.*)\$" "/b/***\$portal_rest";
+    "~(?s)^/b/[^/]+(?<portal_rest>.*)\$" "/b/***\$portal_rest";
 }
 log_format kundenportal '\$remote_addr - [\$time_local] "\$request_method \$portal_adresse" '
                         '\$status \$body_bytes_sent "\$http_user_agent"';
@@ -301,6 +309,7 @@ else
         fehler "Die nginx-Einstellung ist fehlerhaft, der alte Stand ist wiederhergestellt."
     fi
     FERTIG=ja
+    neu_laden
     echo "HINWEIS: $SEITE ist eine eigene Einrichtung und bleibt unverändert." >&2
     echo "         Für den Schutz in den server-Block setzen: include snippets/kundenportal.conf;" >&2
     echo "         und dieses Skript danach noch einmal ausführen." >&2
@@ -313,7 +322,4 @@ if ! "$NGINX_BIN" -t > "$SICHER/pruefung.log" 2>&1; then
 fi
 FERTIG=ja
 
-if [ "${NGINX_NEU_LADEN:-1}" = "1" ]; then
-    systemctl enable nginx > /dev/null 2>&1 || true
-    systemctl reload nginx 2> /dev/null || systemctl restart nginx
-fi
+neu_laden
