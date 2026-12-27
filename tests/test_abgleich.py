@@ -419,3 +419,21 @@ def test_verworfene_zahlungsmeldung_laesst_sich_wiederholen(app, steuy, client):
     with app.app_context():
         beleg = db.session.get(Beleg, 7)
         assert beleg.zahlung_gemeldet_am is not None and beleg.zahlung_nicht_gefunden is False
+
+
+def test_antwort_mit_ereignissen_bleibt_unter_der_groessengrenze(app, steuy):
+    """Viele große Ereignisse (Unterschriften) kommen in mehreren Abrufen, nicht in einem."""
+    from portal import abgleich
+    from portal.modelle import Ereignis
+
+    with app.app_context():
+        for _ in range(12):
+            db.session.add(
+                Ereignis(art="angebot_entschieden", daten={"unterschrift": "x" * 250_000})
+            )
+        db.session.commit()
+    erste = steuy.ereignisse()
+    assert 1 <= len(erste) < 12
+    assert sum(len(e["daten"]["unterschrift"]) for e in erste) <= abgleich.MAX_ABRUF
+    rest = steuy.ereignisse(nach=erste[-1]["nr"])
+    assert rest and rest[0]["nr"] == erste[-1]["nr"] + 1

@@ -4,6 +4,7 @@ Nur steuy ruft hier an, und nur mit gültiger Signatur. Das Portal selbst ruft n
 """
 
 import io
+import json
 import re
 import secrets
 import time
@@ -39,6 +40,7 @@ ZEITFENSTER = 300  # Sekunden, die eine Signatur gilt
 MAX_WARTEN = 25
 CODE_MINUTEN = 10  # wie in portal/kunden.py: so lange gilt ein Code
 MAX_EREIGNISSE = 100
+MAX_ABRUF = 2 * 1024 * 1024  # Bytes je Antwort an steuy
 MAX_LOGO = 2 * 1024 * 1024
 MAX_LOGO_PIXEL = 16_000_000
 ARTEN = ("rechnung", "angebot", "korrektur", "lieferschein")
@@ -332,16 +334,13 @@ def konto_ergebnis(nummer: int):
     if ergebnis not in ("angelegt", "falsch"):
         abort(400, "ergebnis: angelegt oder falsch erwartet.")
     antrag = db.session.get(Kontoantrag, vorgang)
-    # Auch eine späte Antwort zählt (der Vorgang steht dann wieder auf „offen“): Hat steuy das
-    # Konto angelegt, soll der Kunde nicht mit „Code stimmt nicht“ davorstehen.
-    if (
-        antrag is None
-        or antrag.kundennummer != nummer
-        or antrag.status not in ("pruefung", "offen")
-    ):
-        return jsonify(ok=False)  # unbekannt oder schon beantwortet
-    if antrag.status == "offen" and ergebnis == "falsch":
-        return jsonify(ok=False)  # der Kunde tippt gerade schon neu
+    if antrag is None or antrag.kundennummer != nummer or antrag.status == "angelegt":
+        return jsonify(ok=False)  # unbekannt oder schon erledigt
+    # „angelegt“ gilt immer, auch spät oder nach einer weiteren Eingabe: Hat steuy das Konto
+    # angelegt, soll der Kunde nicht mit „Code stimmt nicht“ davorstehen. „falsch“ gilt nur,
+    # solange das Portal auf genau diese Antwort wartet.
+    if ergebnis == "falsch" and antrag.status != "pruefung":
+        return jsonify(ok=False)
     if ergebnis == "angelegt":
         kunde = db.session.get(Kunde, nummer)
         if kunde is None or not kunde.konto_erlaubt or not kunde.email:
@@ -580,14 +579,21 @@ def _offene(nach: int) -> list[Ereignis]:
         )
     )
     db.session.commit()
-    return list(
-        db.session.execute(
-            select(Ereignis)
-            .where(Ereignis.nr > nach, Ereignis.erledigt.is_(False))
-            .order_by(Ereignis.nr)
-            .limit(MAX_EREIGNISSE)
-        ).scalars()
-    )
+    offene = db.session.execute(
+        select(Ereignis)
+        .where(Ereignis.nr > nach, Ereignis.erledigt.is_(False))
+        .order_by(Ereignis.nr)
+        .limit(MAX_EREIGNISSE)
+    ).scalars()
+    # Eine Antwort bleibt unter der Größe, die steuy annimmt (Unterschriften sind groß): Was
+    # nicht mehr hineinpasst, kommt mit dem nächsten Abruf
+    auswahl, groesse = [], 0
+    for ereignis in offene:
+        groesse += len(json.dumps(ereignis.daten))
+        if auswahl and groesse > MAX_ABRUF:
+            break
+        auswahl.append(ereignis)
+    return auswahl
 
 
 @bp.get("/ereignisse")

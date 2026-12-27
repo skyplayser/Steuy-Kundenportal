@@ -1157,3 +1157,28 @@ def test_neue_mailadresse_beendet_auch_das_anlegen_eines_kontos(app, client, ste
     steuy.ruf("PUT", "/sync/v1/kunden/10001", {**KUNDE, "email": "neu@kunde.example"})
     with app.app_context():
         assert db.session.query(Kontoantrag).count() == 0
+
+
+def test_angelegt_gilt_auch_nach_einer_weiteren_eingabe(app, client, steuy, rechnung):
+    """Erste Eingabe läuft im Portal ab, der Kunde tippt noch einmal, steuy beantwortet erst
+    die erste mit „falsch“ und dann die zweite mit „angelegt“: Das Konto zählt."""
+    from portal.modelle import Kontoantrag
+
+    freischalten(client)
+    client.post(f"/b/{SCHLUESSEL}/konto", data={"wahl": "konto"})
+    client.post("/code", data={"code": "11111111"})
+    with app.app_context():
+        antrag = db.session.query(Kontoantrag).one()
+        vorgang = antrag.vorgang
+        antrag.geprueft_seit = antrag.geprueft_seit - timedelta(seconds=120)
+        db.session.commit()
+    client.get("/code/pruefung")  # gibt das Warten auf
+    client.post("/code", data={"code": "22222222"}, environ_base={"REMOTE_ADDR": "10.7.0.1"})
+    from tests.conftest import KUNDE
+
+    steuy.ruf("PUT", "/sync/v1/kunden/10001", {**KUNDE, "konto": True})
+    for ergebnis in ("falsch", "angelegt"):
+        steuy.ruf("PUT", "/sync/v1/kunden/10001/konto", {"vorgang": vorgang, "ergebnis": ergebnis})
+    with app.app_context():
+        assert db.session.get(Kontoantrag, vorgang).status == "angelegt"
+    assert client.get("/code/pruefung").headers["Location"].endswith("/konto")

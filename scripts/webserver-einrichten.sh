@@ -309,7 +309,7 @@ else
         fehler "Die nginx-Einstellung ist fehlerhaft, der alte Stand ist wiederhergestellt."
     fi
     FERTIG=ja
-    neu_laden
+    neu_laden || echo "HINWEIS: nginx ließ sich nicht neu laden. Bitte prüfen: nginx -t" >&2
     echo "HINWEIS: $SEITE ist eine eigene Einrichtung und bleibt unverändert." >&2
     echo "         Für den Schutz in den server-Block setzen: include snippets/kundenportal.conf;" >&2
     echo "         und dieses Skript danach noch einmal ausführen." >&2
