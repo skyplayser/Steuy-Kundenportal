@@ -20,7 +20,7 @@ apt-get update && apt-get install -y git
 ```
 
 ```sh
-git clone <Adresse dieses Repositorys> /opt/kundenportal
+git clone https://github.com/skyplayser/Steuy-Kundenportal.git /opt/kundenportal
 ```
 
 ```sh

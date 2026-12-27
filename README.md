@@ -2,7 +2,7 @@
 
 Das Kundenportal zu [steuy](https://github.com/faolan-exe/Steuy), der selbst gehosteten Buchhaltung für Kleinunternehmer. Kunden öffnen hier ihre Belege, nehmen Angebote an, unterschreiben und melden Zahlungen. Das Portal läuft **getrennt von der Buchhaltung**: Es ist die einzige Stelle, die offen im Internet steht, und ein Einbruch ins Portal erreicht steuy nicht.
 
-> Status: frühe Fassung. Das Portal und die Anbindung in steuy sind gebaut und gegeneinander getestet.
+> Status: frühe Fassung (Alpha). Die Anbindung gibt es in steuy ab Version 0.15.0, beide Seiten sind gegeneinander getestet.
 
 ## Was Kunden können
 
@@ -30,7 +30,7 @@ Die Firewall darf jede Verbindung vom Portal ins eigene Netz sperren. Das Portal
 Auf einem frischen Debian oder Ubuntu (eigener Container oder gemieteter Server), als root:
 
 ```sh
-git clone <Adresse dieses Repositorys> /opt/kundenportal
+git clone https://github.com/skyplayser/Steuy-Kundenportal.git /opt/kundenportal
 ```
 
 ```sh
