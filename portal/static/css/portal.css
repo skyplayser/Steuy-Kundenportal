@@ -53,6 +53,8 @@ h2 { font-size: 1.1rem; margin: 0 0 0.75rem; }
   background: var(--k-grund);
   color: var(--k-leise);
 }
+/* In Tabellen bricht „Zahlung gemeldet“ auf schmalen Geräten um: dann als ein Feld, nicht zwei */
+.k-tabelle .k-status { display: inline-block; border-radius: 0.9rem; }
 .k-status-offen { background: #e6f1fb; color: #1f5f9e; }
 .k-status-ok { background: #e7f4e8; color: var(--k-ok); }
 .k-status-warnung { background: #fff3e0; color: var(--k-warnung); }
@@ -115,6 +117,9 @@ h2 { font-size: 1.1rem; margin: 0 0 0.75rem; }
 .k-tabelle tfoot td { border-bottom: none; font-weight: 600; }
 .k-zahl { text-align: right !important; white-space: nowrap; }
 .k-liste { margin: 0; padding-left: 1.2rem; }
+/* Auf dem Handy rückt der Inhalt schmaler Spalten unter die Bezeichnung: So bleiben Betrag und
+   Stand ohne seitliches Schieben sichtbar */
+.k-nur-schmal { display: none; }
 
 .k-fuss { color: var(--k-leise); font-size: 0.85rem; padding-bottom: 2rem; }
 .k-fuss a { color: inherit; }
@@ -124,6 +129,8 @@ h2 { font-size: 1.1rem; margin: 0 0 0.75rem; }
   .k-betrag { font-size: 1.9rem; }
   .k-aktionen .k-knopf { flex: 1 1 100%; }
   .k-held-kopf { flex-direction: column-reverse; gap: 0.5rem; }
+  .k-nur-breit { display: none; }
+  .k-nur-schmal { display: inline; }
 }
 
 /* ---------- Kundenportal als eigene Anwendung: Kopf, Konto, Unterschrift ---------- */

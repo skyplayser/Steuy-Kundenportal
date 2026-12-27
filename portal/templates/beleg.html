@@ -136,15 +136,15 @@
   <h2>Positionen</h2>
   <div class="k-tabelle-rahmen">
   <table class="k-tabelle">
-    <thead><tr><th>Bezeichnung</th><th class="k-zahl">Menge</th>{% if b.art != "lieferschein" %}<th class="k-zahl">Einzelpreis</th><th class="k-zahl">Gesamt</th>{% endif %}</tr></thead>
+    <thead><tr><th>Bezeichnung</th><th class="k-zahl{% if b.art != "lieferschein" %} k-nur-breit{% endif %}">Menge</th>{% if b.art != "lieferschein" %}<th class="k-zahl k-nur-breit">Einzelpreis</th><th class="k-zahl">Gesamt</th>{% endif %}</tr></thead>
     <tbody>
       {% for p in b.positionen %}
       {% if p.typ == "artikel" %}
       <tr>
-        <td><strong>{{ p.bezeichnung }}</strong>{% if p.beschreibung %}<br><span class="k-leise">{{ p.beschreibung }}</span>{% endif %}</td>
-        <td class="k-zahl">{{ p.menge }} {{ p.einheit or "" }}</td>
+        <td><strong>{{ p.bezeichnung }}</strong>{% if p.beschreibung %}<br><span class="k-leise">{{ p.beschreibung }}</span>{% endif %}{% if b.art != "lieferschein" %}<span class="k-leise k-nur-schmal"><br>{{ p.menge }} {{ p.einheit or "" }} × {{ p.einzelpreis_cent | euro }}{% if p.rabatt %} − {{ p.rabatt }}{% endif %}</span>{% endif %}</td>
+        <td class="k-zahl{% if b.art != "lieferschein" %} k-nur-breit{% endif %}">{{ p.menge }} {{ p.einheit or "" }}</td>
         {% if b.art != "lieferschein" %}
-        <td class="k-zahl">{{ p.einzelpreis_cent | euro }}{% if p.rabatt %}<br><span class="k-leise">− {{ p.rabatt }}</span>{% endif %}</td>
+        <td class="k-zahl k-nur-breit">{{ p.einzelpreis_cent | euro }}{% if p.rabatt %}<br><span class="k-leise">− {{ p.rabatt }}</span>{% endif %}</td>
         <td class="k-zahl">{{ p.betrag_cent | euro }}</td>
         {% endif %}
       </tr>
@@ -154,7 +154,7 @@
       {% endfor %}
     </tbody>
     {% if b.art != "lieferschein" %}
-    <tfoot><tr><td colspan="3">Gesamtbetrag</td><td class="k-zahl"><strong>{{ b.summe_cent | euro }}</strong></td></tr></tfoot>
+    <tfoot><tr><td>Gesamtbetrag</td><td colspan="2" class="k-nur-breit"></td><td class="k-zahl"><strong>{{ b.summe_cent | euro }}</strong></td></tr></tfoot>
     {% endif %}
   </table>
   </div>

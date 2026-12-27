@@ -3,13 +3,13 @@
 {% macro liste(belege) %}
 <div class="k-tabelle-rahmen">
 <table class="k-tabelle k-belege">
-  <thead><tr><th>Beleg</th><th>Datum</th><th class="k-zahl">Betrag</th><th>Stand</th></tr></thead>
+  <thead><tr><th>Beleg</th><th class="k-nur-breit">Datum</th><th class="k-zahl">Betrag</th><th>Stand</th></tr></thead>
   <tbody>
     {% for b in belege %}
     {% set s = zustand(b) %}
     <tr>
-      <td><a href="{{ url_for('kunden.konto_beleg', beleg_id=b.id) }}"><strong>{{ b.nummer }}</strong></a><br><span class="k-leise">{{ b.titel }}</span></td>
-      <td>{{ b.datum | datum }}</td>
+      <td><a href="{{ url_for('kunden.konto_beleg', beleg_id=b.id) }}"><strong>{{ b.nummer }}</strong></a><br><span class="k-leise">{{ b.titel }}<span class="k-nur-schmal"><br>{{ b.datum | datum }}</span></span></td>
+      <td class="k-nur-breit">{{ b.datum | datum }}</td>
       <td class="k-zahl">{{ b.summe_cent | euro }}{% if b.art == "rechnung" and b.offen_cent > 0 and b.offen_cent != b.summe_cent %}<br><span class="k-leise">offen {{ b.offen_cent | euro }}</span>{% endif %}</td>
       <td><span class="k-status k-status-{{ s.art }}">{{ s.text }}</span></td>
     </tr>
