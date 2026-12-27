@@ -1,0 +1,86 @@
+{% extends "basis.html" %}
+{% block titel %}Mein Konto{% endblock %}
+{% macro liste(belege) %}
+<div class="k-tabelle-rahmen">
+<table class="k-tabelle k-belege">
+  <thead><tr><th>Beleg</th><th>Datum</th><th class="k-zahl">Betrag</th><th>Stand</th></tr></thead>
+  <tbody>
+    {% for b in belege %}
+    {% set s = zustand(b) %}
+    <tr>
+      <td><a href="{{ url_for('kunden.konto_beleg', beleg_id=b.id) }}"><strong>{{ b.nummer }}</strong></a><br><span class="k-leise">{{ b.titel }}</span></td>
+      <td>{{ b.datum | datum }}</td>
+      <td class="k-zahl">{{ b.summe_cent | euro }}{% if b.art == "rechnung" and b.offen_cent > 0 and b.offen_cent != b.summe_cent %}<br><span class="k-leise">offen {{ b.offen_cent | euro }}</span>{% endif %}</td>
+      <td><span class="k-status k-status-{{ s.art }}">{{ s.text }}</span></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endmacro %}
+{% block inhalt %}
+<section class="k-karte">
+  <div class="k-held-kopf">
+    <div>
+      <p class="k-leise">Kundennummer {{ konto.kundennummer }}</p>
+      <h1>Guten Tag{% if konto.kunde.name %}, {{ konto.kunde.name }}{% endif %}</h1>
+    </div>
+    {% if offen_cent > 0 %}<span class="k-status k-status-offen">offen {{ offen_cent | euro }}</span>{% else %}<span class="k-status k-status-ok">nichts offen</span>{% endif %}
+  </div>
+  {% if firma.anfragen_erlaubt %}
+  <div class="k-aktionen"><a class="k-knopf k-knopf-primaer" href="{{ url_for('kunden.konto_anfrage') }}">Angebot anfragen</a></div>
+  {% endif %}
+</section>
+
+<section class="k-karte">
+  <h2>Rechnungen</h2>
+  {% if rechnungen %}{{ liste(rechnungen) }}{% else %}<p class="k-leise">Noch keine Rechnungen.</p>{% endif %}
+</section>
+
+<section class="k-karte">
+  <h2>Angebote</h2>
+  {% if angebote %}{{ liste(angebote) }}{% else %}<p class="k-leise">Noch keine Angebote.</p>{% endif %}
+</section>
+
+{% if andere %}
+<section class="k-karte">
+  <h2>Lieferscheine</h2>
+  {{ liste(andere) }}
+</section>
+{% endif %}
+
+<section class="k-karte">
+  <h2>Zahlungen</h2>
+  {% if zahlungen %}
+  <div class="k-tabelle-rahmen">
+  <table class="k-tabelle">
+    <thead><tr><th>Datum</th><th>Zu Rechnung</th><th class="k-zahl">Betrag</th></tr></thead>
+    <tbody>
+      {% for zahlung in zahlungen %}
+      <tr>
+        <td>{{ zahlung.datum | datum }}</td>
+        <td><a href="{{ url_for('kunden.konto_beleg', beleg_id=zahlung.beleg.id) }}">{{ zahlung.beleg.nummer }}</a></td>
+        <td class="k-zahl">{{ zahlung.betrag_cent | euro }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p class="k-leise">Noch keine Zahlungen gebucht.</p>
+  {% endif %}
+</section>
+
+<section class="k-karte" id="konto">
+  <h2>Kundenkonto</h2>
+  <p class="k-leise">Sie melden sich mit einem Code an, den wir an {{ konto.kunde.email }} schicken. Ein Passwort gibt es nicht.</p>
+  <details>
+    <summary>Konto löschen</summary>
+    <form method="post" action="{{ url_for('kunden.konto_loeschen') }}" class="k-formular">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="k-haken"><input type="checkbox" name="sicher" value="ja" required> Ja, mein Kundenkonto löschen. Meine Belege erreiche ich weiter über die Links in den E-Mails.</label>
+      <div class="k-aktionen"><button class="k-knopf" type="submit">Konto löschen</button></div>
+    </form>
+  </details>
+</section>
+{% endblock %}

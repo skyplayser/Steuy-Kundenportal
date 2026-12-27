@@ -1,0 +1,36 @@
+# steuy-Kundenportal. Vorher .env anlegen (siehe .env.example und docs/installation.md).
+# Start: docker compose up -d --build
+x-protokoll: &protokoll
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  portal:
+    build: .
+    image: steuy-kundenportal:lokal
+    restart: unless-stopped
+    logging: *protokoll
+    # Keine Sonderrechte, Programm nur lesbar. Schreiben geht nur in /daten und /tmp.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    pids_limit: 256
+    environment:
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY in der .env setzen}
+      PROXY_ANZAHL: ${PROXY_ANZAHL:-1}
+      PORTAL_NUR_HTTPS: ${PORTAL_NUR_HTTPS:-1}
+      PORTAL_KOPPLUNG: ${PORTAL_KOPPLUNG:-}
+    ports:
+      # Nur lokal erreichbar. Nach außen über nginx mit HTTPS (scripts/installieren.sh).
+      - "127.0.0.1:${PORT:-8010}:8000"
+    volumes:
+      - daten:/daten
+
+volumes:
+  daten:

@@ -1,0 +1,66 @@
+"""Prüfsummen, Signaturen und die Verschlüsselung der abgelegten Dateien."""
+
+import base64
+import hashlib
+import hmac
+import secrets
+
+from cryptography.fernet import Fernet, InvalidToken
+from flask import current_app
+
+
+def sha256(daten: bytes | str) -> str:
+    if isinstance(daten, str):
+        daten = daten.encode()
+    return hashlib.sha256(daten).hexdigest()
+
+
+def gleich(a: str, b: str) -> bool:
+    """Vergleich in gleichbleibender Zeit, auch für Text mit Umlauten."""
+    return hmac.compare_digest(a.encode(), b.encode())
+
+
+def schluesselhash(schluessel: str) -> str:
+    """Prüfsumme eines Kundenlinks: Im Portal liegt nie der Schlüssel selbst."""
+    return sha256("kundenlink\x00" + schluessel)
+
+
+def _ableitung(zweck: str) -> bytes:
+    geheim = current_app.config["SECRET_KEY"].encode()
+    return hmac.new(geheim, zweck.encode(), hashlib.sha256).digest()
+
+
+def kennzahl(bereich: str, wert: str) -> str:
+    """Prüfsumme mit eigenem Bereich je Zweck (Zähler für Fehlversuche, Codes). Das Trennzeichen
+    kann in keiner Eingabe vorkommen, so trifft niemand über ein Formularfeld einen fremden
+    Zähler."""
+    text = f"{bereich}\x00{wert}".encode("utf-8", "surrogatepass")
+    return hmac.new(_ableitung("kennzahl"), text, hashlib.sha256).hexdigest()
+
+
+def _fernet() -> Fernet:
+    return Fernet(base64.urlsafe_b64encode(_ableitung("dateien")))
+
+
+def verschluessele(daten: bytes) -> bytes:
+    return _fernet().encrypt(daten)
+
+
+def entschluessele(daten: bytes) -> bytes | None:
+    try:
+        return _fernet().decrypt(daten)
+    except InvalidToken:
+        return None
+
+
+def neuer_code() -> str:
+    """Sechs Ziffern, gleichmäßig verteilt."""
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
+def signatur(
+    schluessel: str, methode: str, pfad: str, zeit: str, einmal: str, inhalt: bytes
+) -> str:
+    """Signatur eines Aufrufs von steuy (siehe docs/architektur.md)."""
+    text = "\n".join([methode.upper(), pfad, zeit, einmal, sha256(inhalt)])
+    return hmac.new(schluessel.encode(), text.encode(), hashlib.sha256).hexdigest()

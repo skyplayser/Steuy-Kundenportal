@@ -1,0 +1,172 @@
+{% extends "basis.html" %}
+{% block titel %}{{ b.titel }} {{ b.nummer }} von {{ firma.daten.name }}{% endblock %}
+{% block inhalt %}
+{% if konto %}<p class="k-zurueck"><a href="{{ url_for('kunden.konto') }}">← Alle Belege</a></p>{% endif %}
+<section class="k-karte">
+  <div class="k-held-kopf">
+    <div>
+      <p class="k-leise">{{ b.titel }} · {{ b.nummer }}</p>
+      <h1>{% if b.art == "angebot" %}Ihr Angebot{% elif b.art == "lieferschein" %}Ihr Lieferschein{% elif b.art == "korrektur" %}Ihre Rechnungskorrektur{% else %}Ihre Rechnung{% endif %}</h1>
+    </div>
+    <span class="k-status k-status-{{ zustand.art }}">{{ zustand.text }}</span>
+  </div>
+  {% set offen = b.zu_zahlen_cent or b.offen_cent %}
+  {% if b.art != "lieferschein" %}
+  <p class="k-betrag">{{ (offen if b.art == "rechnung" and offen > 0 and offen != b.summe_cent else b.summe_cent) | euro }}</p>
+  {% if b.art == "rechnung" and offen > 0 and offen != b.summe_cent %}<p class="k-leise">noch offen von {{ b.summe_cent | euro }}{% if b.zu_zahlen_cent > b.offen_cent %}, darin {{ (b.zu_zahlen_cent - b.offen_cent) | euro }} Verzugspauschale laut Mahnung{% endif %}</p>{% endif %}
+  {% endif %}
+  <dl class="k-daten">
+    <div><dt>Datum</dt><dd>{{ b.datum | datum }}</dd></div>
+    {% if b.art == "rechnung" and b.faellig_am and b.offen_cent > 0 %}<div><dt>Fällig am</dt><dd>{{ b.faellig_am | datum }}</dd></div>{% endif %}
+    {% if b.art == "angebot" and b.gueltig_bis %}<div><dt>Gültig bis</dt><dd>{{ b.gueltig_bis | datum }}</dd></div>{% endif %}
+    {% if b.art == "korrektur" and b.bezug %}<div><dt>Zu Rechnung</dt><dd>{{ b.bezug }}</dd></div>{% endif %}
+  </dl>
+  {% if b.art == "rechnung" and b.status == "bezahlt" %}<p class="k-ok">Vielen Dank, die Rechnung ist vollständig bezahlt.</p>{% endif %}
+  <div class="k-aktionen">
+    {% if hat_pdf %}
+    <a class="k-knopf k-knopf-primaer" href="{{ z.url('datei', art='pdf') }}?herunterladen=1">PDF herunterladen</a>
+    <a class="k-knopf" href="{{ z.url('datei', art='pdf') }}" target="_blank" rel="noopener noreferrer">PDF ansehen</a>
+    {% endif %}
+    {% if hat_xml %}<a class="k-knopf" href="{{ z.url('datei', art='xml') }}" title="Maschinenlesbar nach EN 16931 für Ihre Buchhaltung">E-Rechnung (XML)</a>{% endif %}
+  </div>
+</section>
+
+{% if konto_moeglich and z.link %}
+<section class="k-karte k-hinweis">
+  <h2>Alles an einem Ort</h2>
+  <p>Mit einem Kundenkonto sehen Sie alle Ihre Rechnungen, Angebote und Zahlungen, ohne Passwort.</p>
+  <div class="k-aktionen"><a class="k-knopf" href="{{ url_for('kunden.link_konto', schluessel=z.schluessel) }}">Kundenkonto anlegen</a></div>
+</section>
+{% endif %}
+
+{% if b.art == "angebot" %}
+<section class="k-karte" id="entscheidung">
+  {% if kann_entscheiden %}
+  <h2>Angebot annehmen</h2>
+  <p>Passt alles? Dann nehmen Sie das Angebot hier verbindlich an. Wir erhalten sofort Bescheid.</p>
+  <form method="post" action="{{ z.url('entscheiden') }}" class="k-formular" data-entscheidung>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label for="name">Ihr Name</label>
+    <input id="name" name="name" autocomplete="name" maxlength="200" required>
+    <label for="kommentar">Nachricht an uns <span class="k-leise">(optional)</span></label>
+    <textarea id="kommentar" name="kommentar" rows="3" maxlength="2000"></textarea>
+    {% if b.unterschrift_verlangt %}
+    <label id="unterschrift-titel">Ihre Unterschrift</label>
+    <div class="k-unterschrift" data-unterschrift>
+      <canvas width="900" height="300" aria-labelledby="unterschrift-titel" tabindex="0"></canvas>
+      <input type="hidden" name="unterschrift">
+      <div class="k-unterschrift-fuss">
+        <span class="k-leise">Mit Finger, Stift oder Maus im Feld unterschreiben.</span>
+        <button type="button" class="k-knopf k-knopf-text k-klein" data-unterschrift-leeren>Neu</button>
+      </div>
+      <noscript><p class="k-fehler">Für die Unterschrift muss JavaScript eingeschaltet sein.</p></noscript>
+    </div>
+    {% endif %}
+    <label class="k-haken"><input type="checkbox" name="verbindlich" value="ja" required> Ich nehme das Angebot {{ b.nummer }} über {{ b.summe_cent | euro }} verbindlich an.</label>
+    <div class="k-aktionen">
+      <button class="k-knopf k-knopf-primaer" name="entscheidung" value="annehmen">Angebot annehmen</button>
+      <button class="k-knopf k-knopf-text" name="entscheidung" value="ablehnen" formnovalidate>Ablehnen</button>
+    </div>
+  </form>
+  {% elif zustand.text == "Angenommen" %}
+  <h2>Angenommen</h2>
+  <p>Vielen Dank, das Angebot ist angenommen. Wir melden uns bei Ihnen.</p>
+  {% elif zustand.text == "Abgelehnt" %}
+  <h2>Abgelehnt</h2>
+  <p>Danke für Ihre Rückmeldung. Melden Sie sich gern, wenn wir etwas anpassen sollen.</p>
+  {% elif zustand.text == "Abgelaufen" %}
+  <h2>Angebot abgelaufen</h2>
+  <p>Die Gültigkeit ist vorbei. Melden Sie sich gern, wir erstellen Ihnen ein neues Angebot.</p>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if b.art == "rechnung" and b.offen_cent > 0 and firma.daten.iban %}
+<section class="k-karte">
+  <h2>Bezahlen</h2>
+  <div class="k-zahlung">
+    {% if qr %}<figure class="k-qr"><img src="{{ qr }}" alt="QR-Code für die Überweisung" width="152" height="152"><figcaption>Mit der Banking-App scannen</figcaption></figure>{% endif %}
+    <dl class="k-bank">
+      <div><dt>Empfänger</dt><dd>{{ firma.daten.kontoinhaber or firma.daten.name }}</dd></div>
+      <div><dt>IBAN</dt><dd><span data-kopieren>{{ firma.daten.iban }}</span></dd></div>
+      {% if firma.daten.bic %}<div><dt>BIC</dt><dd>{{ firma.daten.bic }}</dd></div>{% endif %}
+      <div><dt>Betrag</dt><dd><span data-kopieren>{{ offen | euro }}</span></dd></div>
+      <div><dt>Verwendungszweck</dt><dd><span data-kopieren>{{ b.verwendungszweck or b.nummer }}</span></dd></div>
+    </dl>
+  </div>
+</section>
+{% endif %}
+
+{% if b.art == "rechnung" and b.offen_cent > 0 and b.status != "storniert" %}
+<section class="k-karte" id="bezahlt">
+  {% if kann_zahlung_melden %}
+  <h2>Schon überwiesen?</h2>
+  <p>Sagen Sie uns Bescheid, dann wissen wir, dass das Geld unterwegs ist. Als bezahlt gilt die Rechnung, sobald wir den Eingang bestätigt haben.</p>
+  <form method="post" action="{{ z.url('bezahlt') }}" class="k-formular">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label for="datum">Überwiesen am</label>
+    <input id="datum" name="datum" type="date" value="{{ heute.isoformat() }}" max="{{ heute.isoformat() }}" required>
+    <label for="hinweis">Hinweis <span class="k-leise">(optional)</span></label>
+    <input id="hinweis" name="hinweis" maxlength="300" placeholder="z. B. von einem anderen Konto">
+    <div class="k-aktionen"><button class="k-knopf" type="submit">Ich habe bezahlt</button></div>
+  </form>
+  {% else %}
+  <h2>Zahlung gemeldet</h2>
+  <p>Danke, wir prüfen den Zahlungseingang. Sobald er bestätigt ist, steht die Rechnung hier als bezahlt.</p>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if b.zahlungen %}
+<section class="k-karte">
+  <h2>Zahlungen</h2>
+  <ul class="k-liste">
+    {% for zahlung in b.zahlungen %}
+    <li>{{ zahlung.datum | datum }}: {{ zahlung.betrag_cent | euro }}{% if zahlung.art %} <span class="k-leise">({{ zahlung.art }})</span>{% endif %}</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% if b.positionen %}
+<section class="k-karte">
+  <h2>Positionen</h2>
+  <div class="k-tabelle-rahmen">
+  <table class="k-tabelle">
+    <thead><tr><th>Bezeichnung</th><th class="k-zahl">Menge</th>{% if b.art != "lieferschein" %}<th class="k-zahl">Einzelpreis</th><th class="k-zahl">Gesamt</th>{% endif %}</tr></thead>
+    <tbody>
+      {% for p in b.positionen %}
+      {% if p.typ == "artikel" %}
+      <tr>
+        <td><strong>{{ p.bezeichnung }}</strong>{% if p.beschreibung %}<br><span class="k-leise">{{ p.beschreibung }}</span>{% endif %}</td>
+        <td class="k-zahl">{{ p.menge }} {{ p.einheit or "" }}</td>
+        {% if b.art != "lieferschein" %}
+        <td class="k-zahl">{{ p.einzelpreis_cent | euro }}{% if p.rabatt %}<br><span class="k-leise">− {{ p.rabatt }}</span>{% endif %}</td>
+        <td class="k-zahl">{{ p.betrag_cent | euro }}</td>
+        {% endif %}
+      </tr>
+      {% else %}
+      <tr><td colspan="4" class="k-leise">{{ p.bezeichnung }}{% if p.beschreibung %} {{ p.beschreibung }}{% endif %}</td></tr>
+      {% endif %}
+      {% endfor %}
+    </tbody>
+    {% if b.art != "lieferschein" %}
+    <tfoot><tr><td colspan="3">Gesamtbetrag</td><td class="k-zahl"><strong>{{ b.summe_cent | euro }}</strong></td></tr></tfoot>
+    {% endif %}
+  </table>
+  </div>
+  {% if b.art != "lieferschein" and b.hinweis %}<p class="k-leise">{{ b.hinweis }}</p>{% endif %}
+</section>
+{% endif %}
+
+{% if mahnungen %}
+<section class="k-karte">
+  <h2>Zahlungserinnerungen</h2>
+  <ul class="k-liste">
+    {% for m in mahnungen %}
+    <li><a href="{{ z.url('datei', art='mahnung-' ~ m.nr) }}" target="_blank" rel="noopener noreferrer">{{ m.bezeichnung }} vom {{ m.datum | datum }}</a></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

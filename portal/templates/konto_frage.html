@@ -1,0 +1,14 @@
+{% extends "basis.html" %}
+{% block titel %}Kundenkonto oder Gast{% endblock %}
+{% block inhalt %}
+<section class="k-karte k-schmal">
+  <h1>Wie möchten Sie fortfahren?</h1>
+  <p>Mit einem <strong>Kundenkonto</strong> sehen Sie künftig alle Ihre Rechnungen, Angebote und Zahlungen an einem Ort, ohne Passwort: Sie melden sich mit einem Code an, den wir Ihnen per E-Mail schicken.</p>
+  <form method="post" class="k-wahl">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="k-knopf k-knopf-primaer" name="wahl" value="konto">Kundenkonto anlegen</button>
+    <button class="k-knopf" name="wahl" value="gast">Als Gast fortfahren</button>
+  </form>
+  <p class="k-leise">Für das Konto schicken wir einen Code an {{ an }}. Das Konto können Sie jederzeit wieder löschen.</p>
+</section>
+{% endblock %}

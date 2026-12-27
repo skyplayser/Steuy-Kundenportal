@@ -1,0 +1,12 @@
+{% extends "basis.html" %}
+{% block inhalt %}
+<section class="k-karte k-schmal">
+  <h1>Kundenportal</h1>
+  <p>Ihre Belege öffnen Sie über den Link in unserer E-Mail.</p>
+  {% if firma.konten_erlaubt %}
+  <p>Mit einem Kundenkonto sehen Sie alle Rechnungen, Angebote und Zahlungen an einem Ort.</p>
+  <div class="k-aktionen"><a class="k-knopf k-knopf-primaer" href="{{ url_for('kunden.anmelden') }}">Anmelden</a></div>
+  <p class="k-leise">Ein Konto legen Sie über den Link aus einer unserer E-Mails an.</p>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  pruefen:
+    runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: "3.12"
+    steps:
+      - uses: actions/checkout@v4
+      - name: nginx für die Webserver-Tests
+        run: sudo apt-get update -q && sudo apt-get install -y -q nginx-light
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - name: Lint
+        run: uv run ruff check . && uv run ruff format --check .
+      - name: Tests
+        run: uv run pytest
+      - name: Bekannte Lücken in den Abhängigkeiten
+        run: |
+          uv export --locked --no-dev --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/req.txt" -q
+          uvx pip-audit -r "$RUNNER_TEMP/req.txt" --disable-pip --progress-spinner off --ignore-vuln CVE-2026-137940
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Zufällige Zugangsdaten nur für diesen Lauf
+        run: printf 'SECRET_KEY=%s\nPORTAL_NUR_HTTPS=0\n' "$(openssl rand -hex 32)" > .env
+      - name: Bauen und starten
+        run: docker compose up -d --build --wait
+      - name: Erreichbar, eingeschränkt, mit Kopplungsschlüssel
+        run: |
+          curl -fsS http://127.0.0.1:8010/gesund
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8010/sync/v1/zustand)" = 401
+          docker compose exec -T portal sh -c '! touch /app/x 2> /dev/null'
+          test "$(docker compose exec -T portal sh -c 'grep CapBnd /proc/1/status' | awk '{print $2}')" = 0000000000000000
+          test "$(docker compose exec -T portal sh -c 'wc -c < /daten/kopplung')" -ge 40
+          docker compose logs portal | grep -q "Neuer Kopplungsschlüssel"
+      - name: Beispieldaten ankommen wie von steuy
+        run: |
+          schluessel="$(docker compose exec -T portal cat /daten/kopplung)"
+          python3 scripts/beispieldaten.py http://127.0.0.1:8010 "$schluessel" | tee links.txt
+          link="$(grep -o 'http://[^ ]*' links.txt | head -1)"
+          curl -fsS "$link" | grep -q "Postleitzahl"
+      - name: Logs bei Fehler
+        if: failure()
+        run: docker compose logs

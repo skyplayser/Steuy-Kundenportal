@@ -1,0 +1,12 @@
+{% extends "basis.html" %}
+{% block titel %}{{ titel }}{% endblock %}
+{% block inhalt %}
+<section class="k-karte">
+  <h1>{{ titel }}</h1>
+  {% if firma.daten[feld] %}
+  <div class="k-text">{{ firma.daten[feld] }}</div>
+  {% else %}
+  <p class="k-leise">Hier ist noch nichts hinterlegt.</p>
+  {% endif %}
+</section>
+{% endblock %}

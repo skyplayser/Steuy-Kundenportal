@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="same-origin">
+  <title>{% block titel %}{{ firma.daten.name or "Kundenportal" }}{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/portal.css') }}">
+  <script src="{{ url_for('static', filename='js/portal.js') }}" defer></script>
+</head>
+<body>
+  <header class="k-kopf">
+    <div class="k-breite k-kopf-innen">
+      {% if firma.logo %}<img class="k-logo" src="{{ url_for('kunden.logo') }}" alt="">{% endif %}
+      <a class="k-firma" href="{{ url_for('kunden.start') }}">{{ firma.daten.name or "Kundenportal" }}</a>
+      {% set k = aktuelles_konto() %}
+      <nav class="k-nav" aria-label="Kundenkonto">
+        {% if k %}
+        <a href="{{ url_for('kunden.konto') }}">Mein Konto</a>
+        <form method="post" action="{{ url_for('kunden.abmelden') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="k-knopf k-knopf-text k-klein" type="submit">Abmelden</button>
+        </form>
+        {% elif firma.konten_erlaubt %}
+        <a href="{{ url_for('kunden.anmelden') }}">Anmelden</a>
+        {% endif %}
+      </nav>
+    </div>
+  </header>
+  <main class="k-breite">
+    {% with meldungen = get_flashed_messages() %}
+    {% for meldung in meldungen %}<div class="k-meldung" role="status">{{ meldung }}</div>{% endfor %}
+    {% endwith %}
+    {% block inhalt %}{% endblock %}
+  </main>
+  <footer class="k-fuss k-breite">
+    {% set d = firma.daten %}
+    {% if d.name %}
+    <p>
+      <strong>{{ d.name }}</strong>{% if d.inhaber and d.inhaber != d.name %} · {{ d.inhaber }}{% endif %}<br>
+      {% if d.strasse %}{{ d.strasse }}, {{ d.plz }} {{ d.ort }}<br>{% endif %}
+      {% if d.email %}<a href="mailto:{{ d.email }}">{{ d.email }}</a>{% endif %}{% if d.telefon %} · {{ d.telefon }}{% endif %}
+    </p>
+    {% endif %}
+    <p class="k-leise">
+      {% if d.impressum %}<a href="{{ url_for('kunden.impressum') }}">Impressum</a>{% endif %}
+      {% if d.datenschutz %}{% if d.impressum %} · {% endif %}<a href="{{ url_for('kunden.datenschutz') }}">Datenschutz</a>{% endif %}
+    </p>
+  </footer>
+</body>
+</html>
