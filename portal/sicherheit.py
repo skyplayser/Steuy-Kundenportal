@@ -1,8 +1,10 @@
 """Kopfzeilen für jede Antwort, nur https, echte Adresse der Besucher."""
 
-import secrets
+import ipaddress
+import logging
+import re
 
-from flask import Flask, g, request
+from flask import Flask, request
 
 SEITE_HTTP = (
     "<!doctype html><html lang=de><meta charset=utf-8><title>Nur über https</title>"
@@ -10,16 +12,10 @@ SEITE_HTTP = (
 )
 
 
-def nonce() -> str:
-    if "csp_nonce" not in g:
-        g.csp_nonce = secrets.token_urlsafe(16)
-    return g.csp_nonce
-
-
 def csp() -> str:
     return (
         "default-src 'none'; "
-        f"script-src 'self' 'nonce-{nonce()}'; "
+        "script-src 'self'; "
         "style-src 'self'; "
         "img-src 'self' data:; "
         "font-src 'self'; "
@@ -31,8 +27,49 @@ def csp() -> str:
     )
 
 
+class OhneLinkschluessel(logging.Filter):
+    """Flask schreibt bei einem Fehler die aufgerufene Adresse ins Protokoll, und darin steht
+    bei Kundenlinks der Schlüssel. Hier wird er unkenntlich gemacht."""
+
+    MUSTER = re.compile(r"/b/[A-Za-z0-9_\-]+")
+
+    def filter(self, eintrag: logging.LogRecord) -> bool:
+        try:
+            text = eintrag.getMessage()
+        except Exception:  # noqa: BLE001 - ein kaputter Eintrag darf das Protokoll nicht stoppen
+            return True
+        if "/b/" in text:
+            eintrag.msg, eintrag.args = self.MUSTER.sub("/b/***", text), None
+        return True
+
+
+def _privat(adresse: str | None) -> bool:
+    try:
+        return ipaddress.ip_address(adresse or "").is_private
+    except ValueError:
+        return False
+
+
 def registriere(app: Flask) -> None:
-    app.jinja_env.globals["csp_nonce"] = nonce
+    app.logger.addFilter(OhneLinkschluessel())
+    app.extensions["portal_proxy_vermutet"] = False
+
+    @app.before_request
+    def proxy_bemerken():
+        """nginx meldet, von wem die Verbindung kam und ob schon jemand davor eine Adresse
+        eingetragen hatte. Kam sie aus dem eigenen Netz und brachte eine mit, steht vermutlich
+        ein Reverse Proxy davor, der in nginx nicht eingetragen ist: Dann sähen alle Besucher
+        gleich aus und teilten sich die Bremsen. steuy zeigt dazu einen Hinweis."""
+        kopf = request.headers
+        gegenstelle = kopf.get("X-Portal-Gegenstelle")
+        if (
+            gegenstelle
+            and kopf.get("X-Portal-Vorher")
+            and gegenstelle == request.remote_addr
+            and _privat(gegenstelle)
+            and not request.path.startswith("/sync/")
+        ):
+            app.extensions["portal_proxy_vermutet"] = True
 
     if app.config.get("PROXY_ANZAHL"):
         from werkzeug.middleware.proxy_fix import ProxyFix

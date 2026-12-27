@@ -19,18 +19,30 @@ services:
       - ALL
     read_only: true
     tmpfs:
-      - /tmp
+      - /tmp:size=64m
     pids_limit: 256
+    mem_limit: 512m
     environment:
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY in der .env setzen}
       PROXY_ANZAHL: ${PROXY_ANZAHL:-1}
       PORTAL_NUR_HTTPS: ${PORTAL_NUR_HTTPS:-1}
       PORTAL_KOPPLUNG: ${PORTAL_KOPPLUNG:-}
-    ports:
-      # Nur lokal erreichbar. Nach außen über nginx mit HTTPS (scripts/installieren.sh).
-      - "127.0.0.1:${PORT:-8010}:8000"
+    # Kein veröffentlichter Port und kein Weg nach draußen: Das Portal hängt in einem eigenen,
+    # abgeschotteten Netz. Erreichbar ist es nur von diesem Rechner aus unter seiner festen
+    # Adresse, dorthin leitet nginx weiter (scripts/webserver-einrichten.sh). Wer das Portal
+    # übernimmt, kommt von dort weder ins Internet noch ins eigene Netz.
+    networks:
+      abgeschottet:
+        ipv4_address: ${PORTAL_ADRESSE:-172.31.250.2}
     volumes:
       - daten:/daten
+
+networks:
+  abgeschottet:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${PORTAL_NETZ:-172.31.250.0/29}
 
 volumes:
   daten:

@@ -7,7 +7,7 @@
   <p>Vielleicht wurde er durch einen neuen ersetzt. Bitte nutzen Sie den Link aus der neuesten E-Mail oder melden Sie sich bei uns{% if firma.daten.email %}: <a href="mailto:{{ firma.daten.email }}">{{ firma.daten.email }}</a>{% endif %}.</p>
   {% elif code == 429 %}
   <h1>Zu viele Versuche</h1>
-  <p>Bitte warten Sie einige Minuten und versuchen Sie es dann noch einmal.</p>
+  <p>{{ hinweis or "Bitte warten Sie einige Minuten und versuchen Sie es dann noch einmal." }}</p>
   {% elif code == 413 %}
   <h1>Das ist zu groß</h1>
   <p>Die Eingabe ist zu groß. Bitte kürzen Sie den Text oder unterschreiben Sie noch einmal.</p>

@@ -41,6 +41,7 @@ h2 { font-size: 1.1rem; margin: 0 0 0.75rem; }
 .k-betrag { font-size: 2.25rem; font-weight: 700; margin: 0.75rem 0 0; letter-spacing: -0.01em; }
 .k-leise { color: var(--k-leise); font-size: 0.9rem; margin: 0; }
 .k-ok { color: var(--k-ok); font-weight: 600; }
+.k-warnung { color: var(--k-warnung); font-weight: 600; }
 
 .k-status {
   flex: none;

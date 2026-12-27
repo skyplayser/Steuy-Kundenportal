@@ -21,11 +21,15 @@ def sha256(daten: bytes) -> str:
 def ruf(basis, schluessel, methode, pfad, daten=None, roh=None, typ="application/json", kopf=None):
     inhalt = roh if roh is not None else (json.dumps(daten).encode() if daten is not None else b"")
     zeit, einmal = str(int(time.time())), secrets.token_urlsafe(18)
-    text = "\n".join([methode, pfad, zeit, einmal, sha256(inhalt)])
+    weg, _, abfrage = pfad.partition("?")
+    name = (kopf or {}).get("X-Steuy-Name", "")
+    # Signiert: Methode, Pfad, Abfrage, Zeit, Einmalwert, Prüfsumme des Inhalts, Typ, Dateiname
+    text = "\n".join([methode, weg, abfrage, zeit, einmal, sha256(inhalt), typ, name])
     anfrage = urllib.request.Request(basis + pfad, data=inhalt or None, method=methode)  # noqa: S310
     anfrage.add_header("Content-Type", typ)
     anfrage.add_header("X-Steuy-Zeit", zeit)
     anfrage.add_header("X-Steuy-Einmal", einmal)
+    anfrage.add_header("X-Steuy-Inhalt", sha256(inhalt))
     anfrage.add_header(
         "X-Steuy-Signatur", hmac.new(schluessel.encode(), text.encode(), hashlib.sha256).hexdigest()
     )
@@ -35,8 +39,26 @@ def ruf(basis, schluessel, methode, pfad, daten=None, roh=None, typ="application
         return json.loads(antwort.read())
 
 
+def nur_zum_ausprobieren(basis: str) -> None:
+    """Die Beispiellinks haben feste, bekannte Schlüssel. Auf einem Portal im Internet wären
+    das offene Türen: Das Skript arbeitet deshalb nur gegen ein Portal auf diesem Rechner."""
+    import ipaddress
+    import urllib.parse
+
+    host = urllib.parse.urlsplit(basis).hostname or ""
+    try:
+        lokal = host == "localhost" or ipaddress.ip_address(host).is_private
+    except ValueError:
+        lokal = False
+    if not lokal:
+        sys.exit(
+            "Beispieldaten gibt es nur für ein Portal auf diesem Rechner (feste Linkschlüssel)."
+        )
+
+
 def main() -> None:
     basis, schluessel = sys.argv[1].rstrip("/"), sys.argv[2]
+    nur_zum_ausprobieren(basis)
     heute = date.today()
     pdf = b"%PDF-1.4\n% Beispiel\n%%EOF\n"
     ruf(basis, schluessel, "PUT", "/sync/v1/firma", {

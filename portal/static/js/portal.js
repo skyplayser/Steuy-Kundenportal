@@ -69,9 +69,41 @@
         feld.value = "";
       });
     }
+    // Manche Browser verfremden Zeichenfelder zum Schutz vor Wiedererkennung: Ein leeres Feld
+    // liest sich dann nicht leer zurück, und die Unterschrift käme als Rauschen an. Das lässt
+    // sich hier erkennen, bevor jemand unterschreibt.
+    function verfremdet() {
+      try {
+        const probe = stift.getImageData(0, 0, 16, 16).data;
+        for (let i = 0; i < probe.length; i += 1) {
+          if (probe[i] !== 0) return true;
+        }
+      } catch (fehler) {
+        return true;
+      }
+      return false;
+    }
+    const hinweis = rahmen.querySelector("[data-unterschrift-hinweis]");
+    function zeige(text) {
+      if (!hinweis) return;
+      hinweis.textContent = text;
+      hinweis.hidden = !text;
+    }
+    if (verfremdet()) {
+      zeige("Ihr Browser verfremdet Zeichenfelder (Schutz vor Wiedererkennung). Bitte schalten " +
+        "Sie diesen Schutz für diese Seite aus oder nehmen Sie einen anderen Browser, sonst " +
+        "kommt die Unterschrift nicht lesbar an.");
+    }
     const formular = rahmen.closest("form");
-    formular.addEventListener("submit", function () {
-      feld.value = gezeichnet ? flaeche.toDataURL("image/png") : "";
+    formular.addEventListener("submit", function (e) {
+      const annehmen = !e.submitter || e.submitter.value !== "ablehnen";
+      feld.value = gezeichnet && annehmen ? flaeche.toDataURL("image/png") : "";
+      if (feld.value.length > 350000) {
+        e.preventDefault();
+        feld.value = "";
+        zeige("Die Unterschrift ist zu groß geworden. Bitte tippen Sie auf „Neu“ und " +
+          "unterschreiben Sie mit weniger Strichen.");
+      }
     });
   });
 })();

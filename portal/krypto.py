@@ -53,14 +53,27 @@ def entschluessele(daten: bytes) -> bytes | None:
         return None
 
 
-def neuer_code() -> str:
-    """Sechs Ziffern, gleichmäßig verteilt."""
-    return f"{secrets.randbelow(1_000_000):06d}"
+def neuer_code(stellen: int = 8) -> str:
+    """Ziffern, gleichmäßig verteilt."""
+    return f"{secrets.randbelow(10**stellen):0{stellen}d}"
 
 
 def signatur(
-    schluessel: str, methode: str, pfad: str, zeit: str, einmal: str, inhalt: bytes
+    schluessel: str,
+    methode: str,
+    pfad: str,
+    abfrage: str,
+    zeit: str,
+    einmal: str,
+    inhalt_sha256: str,
+    typ: str = "",
+    name: str = "",
 ) -> str:
-    """Signatur eines Aufrufs von steuy (siehe docs/architektur.md)."""
-    text = "\n".join([methode.upper(), pfad, zeit, einmal, sha256(inhalt)])
+    """Signatur eines Aufrufs von steuy (siehe docs/architektur.md). Signiert sind Methode,
+    Pfad, Abfrage, Zeit, Einmalwert, die Prüfsumme des Inhalts, sein Typ und der Dateiname.
+    Kein Feld darf einen Zeilenumbruch enthalten: Sonst wäre die Aufteilung nicht eindeutig."""
+    felder = [methode.upper(), pfad, abfrage, zeit, einmal, inhalt_sha256, typ, name]
+    if any("\n" in f or "\r" in f for f in felder):
+        raise ValueError("Zeilenumbruch in einem signierten Feld")
+    text = "\n".join(felder)
     return hmac.new(schluessel.encode(), text.encode(), hashlib.sha256).hexdigest()

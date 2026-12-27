@@ -12,7 +12,7 @@ jobs:
   pruefen:
     runs-on: ubuntu-latest
     env:
-      UV_PYTHON: "3.12"
+      UV_PYTHON: "3.13" # wie im Dockerfile
     steps:
       - uses: actions/checkout@v4
       - name: nginx für die Webserver-Tests
@@ -24,32 +24,73 @@ jobs:
       - name: Tests
         run: uv run pytest
       - name: Bekannte Lücken in den Abhängigkeiten
+        # Ausnahme CVE-2026-137940: betrifft in Pillow nur ImageMath mit fremden Ausdrücken.
+        # Das Portal nutzt ImageMath nicht. Entfernen, sobald eine bereinigte Version da ist.
         run: |
           uv export --locked --no-dev --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/req.txt" -q
           uvx pip-audit -r "$RUNNER_TEMP/req.txt" --disable-pip --progress-spinner off --ignore-vuln CVE-2026-137940
 
   docker:
     runs-on: ubuntu-latest
+    env:
+      PORTAL: http://172.31.250.2:8000
     steps:
       - uses: actions/checkout@v4
       - name: Zufällige Zugangsdaten nur für diesen Lauf
         run: printf 'SECRET_KEY=%s\nPORTAL_NUR_HTTPS=0\n' "$(openssl rand -hex 32)" > .env
       - name: Bauen und starten
-        run: docker compose up -d --build --wait
-      - name: Erreichbar, eingeschränkt, mit Kopplungsschlüssel
+        run: docker compose build --pull && docker compose up -d --wait
+      - name: Erreichbar nur von diesem Rechner, eingeschränkt
         run: |
-          curl -fsS http://127.0.0.1:8010/gesund
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8010/sync/v1/zustand)" = 401
+          curl -fsS "$PORTAL/gesund"
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$PORTAL/sync/v1/zustand")" = 401
+          test -z "$(docker compose port portal 8000 2> /dev/null)"
           docker compose exec -T portal sh -c '! touch /app/x 2> /dev/null'
           test "$(docker compose exec -T portal sh -c 'grep CapBnd /proc/1/status' | awk '{print $2}')" = 0000000000000000
-          test "$(docker compose exec -T portal sh -c 'wc -c < /daten/kopplung')" -ge 40
-          docker compose logs portal | grep -q "Neuer Kopplungsschlüssel"
+          test "$(docker compose exec -T portal id -u)" = 1000
+      - name: Kein Weg nach draußen
+        run: |
+          # Der Rechner selbst kommt ins Internet, das Portal nicht
+          curl -fsS -o /dev/null --max-time 15 https://github.com
+          for ziel in 1.1.1.1:443 140.82.121.4:443 8.8.8.8:53; do
+            docker compose exec -T portal python -c "
+          import socket, sys
+          host, port = '$ziel'.split(':')
+          try:
+              socket.create_connection((host, int(port)), timeout=4).close()
+          except OSError:
+              sys.exit(0)
+          sys.exit('Das Portal erreicht $ziel')
+          "
+          done
+      - name: Kopplungsschlüssel liegt in der Datei, nicht im Protokoll
+        run: |
+          schluessel="$(docker compose exec -T portal cat /daten/kopplung)"
+          test "${#schluessel}" -ge 40
+          test "$(docker compose exec -T portal stat -c %a /daten/kopplung)" = 600
+          docker compose logs portal | grep -q "Neuer Kopplungsschlüssel für steuy erzeugt"
+          ! docker compose logs portal | grep -qF "$schluessel"
       - name: Beispieldaten ankommen wie von steuy
         run: |
           schluessel="$(docker compose exec -T portal cat /daten/kopplung)"
-          python3 scripts/beispieldaten.py http://127.0.0.1:8010 "$schluessel" | tee links.txt
+          python3 scripts/beispieldaten.py "$PORTAL" "$schluessel" | tee links.txt
           link="$(grep -o 'http://[^ ]*' links.txt | head -1)"
           curl -fsS "$link" | grep -q "Postleitzahl"
+      - name: Über nginx, wie nach der Installation
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q nginx-light
+          sudo sh scripts/webserver-einrichten.sh
+          curl -fsS http://127.0.0.1/gesund
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/sync/v1/zustand)" = 401
+          # Beschränkung auf die Adresse von steuy, und sie übersteht ein Update
+          sudo PORTAL_STEUY_ADRESSE=203.0.113.5 sh scripts/webserver-einrichten.sh
+          sudo sh scripts/webserver-einrichten.sh
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/sync/v1/zustand)" = 403
+          curl -fsS http://127.0.0.1/gesund
+          # Kundenlinks stehen in keinem Protokoll
+          link="$(grep -o '/b/[^ ]*' links.txt | head -1)"
+          curl -s -o /dev/null "http://127.0.0.1$link"
+          ! sudo grep -rF "${link#/b/}" /var/log/nginx/
       - name: Logs bei Fehler
         if: failure()
-        run: docker compose logs
+        run: docker compose logs; sudo tail -50 /var/log/nginx/*.log || true

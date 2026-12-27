@@ -1,10 +1,23 @@
 """Was das Portal speichert: nur die Kopie dessen, was Kunden sehen dürfen, dazu Konten,
 Anmeldecodes und die Ereignisse, die steuy noch abholen muss."""
 
+import secrets
 from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
 
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Integer, LargeBinary, String, Text
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Date,
+    DateTime,
+    ForeignKey,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -17,6 +30,12 @@ db = SQLAlchemy(model_class=Basis)
 
 def jetzt() -> datetime:
     return datetime.now(UTC)
+
+
+def heute() -> date:
+    """Der heutige Tag in Deutschland. Der Container läuft in UTC: Ohne das wäre kurz nach
+    Mitternacht noch „gestern“, und eine heutige Überweisung läge „in der Zukunft“."""
+    return datetime.now(ZoneInfo("Europe/Berlin")).date()
 
 
 def mit_zone(wert: datetime | None) -> datetime | None:
@@ -49,6 +68,10 @@ class Kunde(db.Model):
     email: Mapped[str | None] = mapped_column(String(254), index=True)
     plz: Mapped[str | None] = mapped_column(String(10))
     konto_erlaubt: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Falsche Code-Eingaben an einem Tag (Anmeldung, Kontoanlage): fest gezählt, siehe
+    # portal/kunden.py
+    code_tag: Mapped[date | None] = mapped_column(Date)
+    code_fehler: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class Beleg(db.Model):
@@ -82,6 +105,9 @@ class Beleg(db.Model):
     entschieden: Mapped[str | None] = mapped_column(String(12))
     entschieden_am: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     zahlung_gemeldet_am: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # steuy hat die gemeldete Zahlung nicht gefunden: Der Kunde sieht einen Hinweis und kann
+    # erneut melden
+    zahlung_nicht_gefunden: Mapped[bool] = mapped_column(Boolean, default=False)
     aktualisiert_am: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     dateien: Mapped[list["Datei"]] = relationship(
@@ -95,6 +121,7 @@ class Datei(db.Model):
     """PDF, E-Rechnung oder Mahnung zu einem Beleg. Der Inhalt liegt verschlüsselt."""
 
     __tablename__ = "datei"
+    __table_args__ = (UniqueConstraint("beleg_id", "art", name="datei_je_art"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     beleg_id: Mapped[int] = mapped_column(ForeignKey("beleg.id", ondelete="CASCADE"), index=True)
@@ -102,7 +129,8 @@ class Datei(db.Model):
     name: Mapped[str] = mapped_column(String(200))
     mime: Mapped[str] = mapped_column(String(60))
     sha256: Mapped[str] = mapped_column(String(64))
-    inhalt: Mapped[bytes] = mapped_column(LargeBinary)
+    # Erst laden, wenn die Datei wirklich ausgeliefert wird (nicht bei jeder Belegseite)
+    inhalt: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
 
     beleg: Mapped[Beleg] = relationship(back_populates="dateien")
 
@@ -130,14 +158,16 @@ class Konto(db.Model):
     kundennummer: Mapped[int] = mapped_column(ForeignKey("kunde.nummer"), primary_key=True)
     angelegt_am: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=jetzt)
     zuletzt_am: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # Zählt hoch, wenn alle Sitzungen enden sollen (Abmelden, Konto gelöscht)
-    sitzung_version: Mapped[int] = mapped_column(Integer, default=0)
+    # Zählt hoch, wenn alle Sitzungen enden sollen (Abmelden, neue Adresse). Beginnt zufällig:
+    # Wird ein Konto gelöscht und neu angelegt, gilt kein Cookie des alten wieder.
+    sitzung_version: Mapped[int] = mapped_column(Integer, default=lambda: secrets.randbits(30))
 
     kunde: Mapped[Kunde] = relationship()
 
 
 class Code(db.Model):
-    """Einmalcode für Anmeldung oder Kontoanlage. Gespeichert ist nur die Prüfsumme."""
+    """Einmalcode für Anmeldung oder Kontoanlage. Hier liegt nur die Prüfsumme. Der Code selbst
+    steht bis zur Abholung durch steuy im Ereignis „code_versenden“ und wird danach gelöscht."""
 
     __tablename__ = "code"
 
@@ -154,9 +184,15 @@ class Ereignis(db.Model):
     """Was Kunden getan haben. steuy holt die Ereignisse ab und meldet sie als erledigt."""
 
     __tablename__ = "ereignis"
+    # Nummern werden nie zweimal vergeben, auch nicht nach dem Löschen erledigter Ereignisse.
+    # steuy merkt sich die letzte verarbeitete Nummer: Eine wiederverwendete ginge verloren.
+    __table_args__ = {"sqlite_autoincrement": True}
 
     nr: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     art: Mapped[str] = mapped_column(String(30))
+    # Wen es betrifft, zum Wiederfinden (z. B. um einen überholten Code zurückzuziehen)
+    kundennummer: Mapped[int | None] = mapped_column(Integer, index=True)
+    link: Mapped[str | None] = mapped_column(String(40), index=True)
     daten: Mapped[dict] = mapped_column(JSON, default=dict)
     zeit: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=jetzt)
     erledigt: Mapped[bool] = mapped_column(Boolean, default=False, index=True)

@@ -73,6 +73,8 @@ class Umgebung:
                 "NGINX_BIN": str(self.nginx),
                 "NGINX_NEU_LADEN": "0",
                 "NGINX_PROTOKOLL": str(self.ordner / "logs" / "zugriff.log"),
+                "NGINX_FEHLERPROTOKOLL": str(self.ordner / "logs" / "fehler.log"),
+                "ZIEL": str(self.ordner),
                 "PORTAL_APP": f"127.0.0.1:{self.app}",
                 "PORTAL_PORT": str(self.port),
                 **mehr,
@@ -149,9 +151,7 @@ def test_kunden_duerfen_nur_kleine_anfragen_schicken(laufend):
     assert laufend.frage("/sync/v1/belege/1/dateien/pdf", "PUT", inhalt=b"x" * 3_000_000)[0] == 200
 
 
-def test_formulare_werden_gebremst_und_adresse_stimmt(laufend):
-    kopf = {"X-Forwarded-For": "10.0.0.1, 198.51.100.7"}
-    assert laufend.frage("/", kopf=kopf) == (200, "198.51.100.7")
+def test_formulare_werden_gebremst(laufend):
     codes = [laufend.frage("/code", "POST", inhalt="code=1")[0] for _ in range(20)]
     assert codes[:10] == [200] * 10 and 429 in codes
     assert laufend.frage("/code")[0] == 200  # Seitenaufrufe zählen nicht
@@ -164,13 +164,92 @@ def test_schluessel_steht_nicht_im_protokoll(laufend):
     assert "GeheimerSchluessel42" not in protokoll and "/b/***/datei/pdf" in protokoll
 
 
+def test_ohne_eingetragenen_proxy_glaubt_nginx_keiner_mitgeschickten_adresse(laufend):
+    """Sonst könnte sich jeder im eigenen Netz als beliebige Adresse ausgeben: an den Bremsen
+    vorbei und an der Beschränkung auf die Adresse von steuy."""
+    kopf = {"X-Forwarded-For": "198.51.100.7", "X-Forwarded-Proto": "https"}
+    assert laufend.frage("/", kopf=kopf) == (200, "127.0.0.1")
+
+
+def test_eingetragener_proxy_meldet_die_besucheradresse(umgebung):
+    assert umgebung.einrichten(PORTAL_PROXY_ADRESSE="127.0.0.1").returncode == 0
+    # Ein Update (ohne die Angabe) behält den Proxy
+    assert umgebung.einrichten().returncode == 0
+    umgebung.starte()
+    try:
+        kopf = {"X-Forwarded-For": "203.0.113.9, 198.51.100.7"}
+        assert umgebung.frage("/", kopf=kopf) == (200, "198.51.100.7")
+    finally:
+        umgebung.stoppe()
+    assert umgebung.einrichten(PORTAL_PROXY_ADRESSE="kein").returncode == 0
+    assert (
+        "set_real_ip_from"
+        not in (umgebung.ordner / "snippets" / "kundenportal-proxy.conf").read_text()
+    )
+    assert umgebung.einrichten(PORTAL_PROXY_ADRESSE="10.0.0.1; evil").returncode == 1
+
+
 def test_sync_nur_von_der_adresse_von_steuy(umgebung):
-    assert umgebung.einrichten(PORTAL_STEUY_ADRESSE="203.0.113.5").returncode == 0
+    assert umgebung.einrichten(PORTAL_STEUY_ADRESSE="203.0.113.5, 2001:db8::/64").returncode == 0
+    # Ein Update ruft das Skript ohne die Angabe auf: Die Beschränkung muss bleiben
+    assert umgebung.einrichten().returncode == 0
+    regel = (umgebung.ordner / "snippets" / "kundenportal-steuy.conf").read_text()
+    assert (
+        "allow 203.0.113.5;" in regel and "allow 2001:db8::/64;" in regel and "deny all;" in regel
+    )
     umgebung.starte()
     try:
         # Hier fragt 127.0.0.1, nicht steuy: abgelehnt. Kundenseiten gehen weiter.
         assert umgebung.frage("/sync/v1/zustand")[0] == 403
+        # Eine mitgeschickte Adresse hilft nicht daran vorbei
+        assert umgebung.frage("/sync/v1/zustand", kopf={"X-Forwarded-For": "203.0.113.5"})[0] == 403
         assert umgebung.frage("/")[0] == 200
     finally:
         umgebung.stoppe()
     assert umgebung.einrichten(PORTAL_STEUY_ADRESSE="keine; adresse").returncode == 1
+    assert "deny all;" in (umgebung.ordner / "snippets" / "kundenportal-steuy.conf").read_text()
+    assert umgebung.einrichten(PORTAL_STEUY_ADRESSE="alle").returncode == 0
+    assert "deny" not in (umgebung.ordner / "snippets" / "kundenportal-steuy.conf").read_text()
+
+
+def test_abgewiesene_anfragen_schreiben_den_schluessel_in_kein_fehlerprotokoll(laufend):
+    for _ in range(25):
+        laufend.frage("/b/GeheimerSchluessel42", "POST", inhalt="plz=1")
+    laufend.frage("/b/GeheimerSchluessel42", "POST", inhalt=b"x" * 400_000)
+    time.sleep(0.3)
+    for datei in (laufend.ordner / "logs").iterdir():
+        assert "GeheimerSchluessel42" not in datei.read_text(), datei.name
+
+
+def test_umleitung_von_certbot_protokolliert_keine_kundenlinks(umgebung):
+    """certbot legt für http einen eigenen server-Block an. Beim nächsten Lauf des Skripts
+    bekommt er „access_log off“, die eigene Seite bleibt sonst, wie sie ist."""
+    assert umgebung.einrichten().returncode == 0
+    seite = umgebung.ordner / "sites-available" / "kundenportal"
+    zweiter = freier_port()
+    umleitung = (
+        "server {\n"
+        "    if ($host = portal.example) {\n"
+        "        return 301 https://$host$request_uri;\n"
+        "    }\n"
+        f"    listen {zweiter};\n"
+        "    server_name portal.example;\n"
+        "    return 404;\n"
+        "}\n"
+    )
+    seite.write_text(seite.read_text() + umleitung)
+    lauf = umgebung.einrichten()
+    assert lauf.returncode == 0, lauf.stderr
+    text = seite.read_text()
+    assert text.count("access_log off;") == 1 and "return 301 https://$host$request_uri;" in text
+    assert text.index("access_log off;") > text.index("include snippets/kundenportal.conf;")
+    # Ein weiterer Lauf ändert nichts mehr
+    assert umgebung.einrichten().returncode == 0 and seite.read_text() == text
+
+
+def test_adresse_des_portals_kommt_aus_der_env(umgebung):
+    (umgebung.ordner / ".env").write_text("SECRET_KEY=x\nPORTAL_ADRESSE=172.30.9.2\n")
+    lauf = umgebung.einrichten(PORTAL_APP="")
+    assert lauf.returncode == 0, lauf.stderr
+    weiter = (umgebung.ordner / "snippets" / "kundenportal-weiterleitung.conf").read_text()
+    assert "proxy_pass http://172.30.9.2:8000;" in weiter

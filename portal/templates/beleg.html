@@ -45,16 +45,18 @@
   <h2>Angebot annehmen</h2>
   <p>Passt alles? Dann nehmen Sie das Angebot hier verbindlich an. Wir erhalten sofort Bescheid.</p>
   <form method="post" action="{{ z.url('entscheiden') }}" class="k-formular" data-entscheidung>
+    <input type="hidden" name="stand" value="{{ stand }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label for="name">Ihr Name</label>
-    <input id="name" name="name" autocomplete="name" maxlength="200" required>
+    <input id="name" name="name" autocomplete="name" maxlength="200" required value="{{ eingaben.name or '' }}">
     <label for="kommentar">Nachricht an uns <span class="k-leise">(optional)</span></label>
-    <textarea id="kommentar" name="kommentar" rows="3" maxlength="2000"></textarea>
+    <textarea id="kommentar" name="kommentar" rows="3" maxlength="2000">{{ eingaben.kommentar or '' }}</textarea>
     {% if b.unterschrift_verlangt %}
     <label id="unterschrift-titel">Ihre Unterschrift</label>
     <div class="k-unterschrift" data-unterschrift>
       <canvas width="900" height="300" aria-labelledby="unterschrift-titel" tabindex="0"></canvas>
       <input type="hidden" name="unterschrift">
+      <p class="k-fehler" data-unterschrift-hinweis hidden></p>
       <div class="k-unterschrift-fuss">
         <span class="k-leise">Mit Finger, Stift oder Maus im Feld unterschreiben.</span>
         <button type="button" class="k-knopf k-knopf-text k-klein" data-unterschrift-leeren>Neu</button>
@@ -101,6 +103,7 @@
 <section class="k-karte" id="bezahlt">
   {% if kann_zahlung_melden %}
   <h2>Schon überwiesen?</h2>
+  {% if b.zahlung_nicht_gefunden %}<p class="k-warnung">Die gemeldete Zahlung haben wir bisher nicht gefunden. Bitte prüfen Sie Ihre Überweisung (Betrag, IBAN, Verwendungszweck) oder melden Sie sich bei uns.</p>{% endif %}
   <p>Sagen Sie uns Bescheid, dann wissen wir, dass das Geld unterwegs ist. Als bezahlt gilt die Rechnung, sobald wir den Eingang bestätigt haben.</p>
   <form method="post" action="{{ z.url('bezahlt') }}" class="k-formular">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

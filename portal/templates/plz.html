@@ -1,8 +1,9 @@
 {% extends "basis.html" %}
-{% block titel %}{{ b.titel or "Beleg" }} von {{ firma.daten.name }}{% endblock %}
+{# Vor der Postleitzahl steht hier nur die Belegart, kein Titel aus steuy #}
+{% block titel %}{{ belegarten.get(b.art, "Beleg") }} von {{ firma.daten.name }}{% endblock %}
 {% block inhalt %}
 <section class="k-karte k-schmal">
-  <h1>{{ b.titel or "Ihr Beleg" }}{% if firma.daten.name %} von {{ firma.daten.name }}{% endif %}</h1>
+  <h1>{{ "Ihr Beleg" if b.art not in belegarten else ("Ihre " if b.art in ("rechnung", "korrektur") else "Ihr ") ~ belegarten[b.art] }}{% if firma.daten.name %} von {{ firma.daten.name }}{% endif %}</h1>
   <p>Zum Schutz Ihrer Daten geben Sie bitte die Postleitzahl Ihrer Rechnungsadresse ein.</p>
   {% if fehler %}<div class="k-fehler" role="alert">{{ fehler }}</div>{% endif %}
   <form method="post" class="k-formular">

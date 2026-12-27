@@ -30,6 +30,10 @@ class Anfrage(Request):
         raise AttributeError("Die Größe regelt portal/__init__.py.")
 
 
+def _eigen(fehler: HTTPException) -> bool:
+    return bool(fehler.description) and fehler.description != type(fehler).description
+
+
 def create_app(config: type[Config] = Config) -> Flask:
     app = Flask(__name__)
     app.request_class = Anfrage
@@ -44,6 +48,10 @@ def create_app(config: type[Config] = Config) -> Flask:
         daten.mkdir(parents=True, exist_ok=True)
         app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{(daten / 'portal.sqlite').resolve()}"
     app.config["SESSION_COOKIE_SECURE"] = bool(app.config.get("NUR_HTTPS"))
+    if app.config.get("NUR_HTTPS"):
+        # „__Host-“: Der Browser nimmt das Cookie nur über https und nur für genau diesen
+        # Namen an. Eine Nachbarseite unter derselben Domain kann es nicht unterschieben.
+        app.config["SESSION_COOKIE_NAME"] = "__Host-kundenportal"
 
     from portal import abgleich, kopplung, kunden, sicherheit
 
@@ -72,7 +80,14 @@ def create_app(config: type[Config] = Config) -> Flask:
         if request.path.startswith("/sync/"):
             return jsonify(fehler=fehler.description or fehler.name), fehler.code
         return (
-            render_template("fehler.html", code=fehler.code, firma=kunden.firma_daten()),
+            render_template(
+                "fehler.html",
+                code=fehler.code,
+                firma=kunden.firma_daten(),
+                # Nur eigene Texte zeigen (z. B. „in einer Stunde“), nie die englischen
+                # Standardtexte
+                hinweis=fehler.description if fehler.code == 429 and _eigen(fehler) else None,
+            ),
             fehler.code,
         )
 
@@ -91,6 +106,8 @@ def _sqlite_einstellen() -> None:
         zeiger = verbindung.cursor()
         zeiger.execute("PRAGMA foreign_keys=ON")
         zeiger.execute("PRAGMA busy_timeout=5000")
+        # Mit WAL sicher und deutlich weniger Schreiblast auf der Platte
+        zeiger.execute("PRAGMA synchronous=NORMAL")
         zeiger.close()
 
     with db.engine.connect() as verbindung:

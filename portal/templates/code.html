@@ -3,12 +3,12 @@
 {% block inhalt %}
 <section class="k-karte k-schmal">
   <h1>Code eingeben</h1>
-  <p>Bitte geben Sie den sechsstelligen Code aus unserer E-Mail{% if an %} an {{ an }}{% endif %} ein. Er gilt zehn Minuten.</p>
+  <p>Bitte geben Sie den achtstelligen Code aus unserer E-Mail{% if an %} an {{ an }}{% endif %} ein. Er gilt zehn Minuten.</p>
   {% if fehler %}<div class="k-fehler" role="alert">{{ fehler }}</div>{% endif %}
   <form method="post" class="k-formular">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label for="code">Code</label>
-    <input id="code" name="code" class="k-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="7" required autofocus>
+    <input id="code" name="code" class="k-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="9" required autofocus>
     <button type="submit" class="k-knopf k-knopf-primaer">Weiter</button>
   </form>
   <p class="k-leise">Keine E-Mail bekommen? Sehen Sie im Spam-Ordner nach oder fordern Sie nach einer Minute einen neuen Code an.</p>

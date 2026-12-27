@@ -70,7 +70,12 @@ if [ ! -f .env ]; then
     (umask 077 && printf 'SECRET_KEY=%s\nPROXY_ANZAHL=1\n' "$(openssl rand -hex 32)" > .env)
     echo "    Zugangsdaten erzeugt (.env, nur für root lesbar)."
 fi
-COMPOSE_BAKE=false docker compose up -d --build --wait ||
+chmod 600 .env
+# --pull: auch das Grundabbild (Python, Debian) frisch holen, damit dessen Sicherheitsupdates
+# bei jedem Update ankommen
+COMPOSE_BAKE=false docker compose build --pull ||
+    fehler "Das Portal lässt sich nicht bauen. Besteht eine Internetverbindung?"
+COMPOSE_BAKE=false docker compose up -d --wait ||
     fehler "Das Portal startet nicht. Die Meldungen zeigt: cd $ZIEL && docker compose logs"
 
 echo "==> 4/4 Webserver einrichten"
@@ -91,16 +96,21 @@ for versuch in 1 2 3 4 5 6 7 8 9 10; do
 done
 [ -n "$ok" ] || fehler "Das Portal antwortet nicht über nginx. Prüfen mit: cd $ZIEL && docker compose ps"
 
-SCHLUESSEL="$(docker compose exec -T portal cat /daten/kopplung 2> /dev/null || true)"
 echo
 echo "Fertig. Das Kundenportal läuft."
 echo
 echo "Nächste Schritte:"
 echo "  1. Domain auf diesen Server zeigen lassen und HTTPS einrichten (docs/installation.md):"
 echo "       apt-get install -y certbot python3-certbot-nginx && certbot --nginx -d portal.example.de"
-echo "  2. In steuy unter Einstellungen → Kundenportal die Adresse (https://…) und diesen"
-echo "     Kopplungsschlüssel eintragen:"
+echo "       Danach dieses Skript noch einmal ausführen (schützt auch die Umleitung von http)."
+echo "     Steht ein Reverse Proxy davor (z. B. Nginx Proxy Manager), seine Adresse eintragen:"
+echo "       PORTAL_PROXY_ADRESSE=<Adresse des Proxys> sh scripts/webserver-einrichten.sh"
+echo "  2. In steuy unter Einstellungen → Kundenportal die Adresse (https://…) und den"
+echo "     Kopplungsschlüssel eintragen. Den Schlüssel zeigt:"
 echo
-echo "       ${SCHLUESSEL:-steht in: docker compose exec portal cat /daten/kopplung}"
+echo "       cd $ZIEL && docker compose exec portal cat /daten/kopplung"
 echo
-echo "     Den Schlüssel wie ein Passwort behandeln."
+echo "     Er steht absichtlich nicht hier und in keinem Protokoll: wie ein Passwort behandeln."
+echo "  3. Empfohlen: Aufrufe an /sync/ nur von der Adresse zulassen, unter der steuy ins"
+echo "     Internet geht:"
+echo "       PORTAL_STEUY_ADRESSE=<Adresse> sh scripts/webserver-einrichten.sh"

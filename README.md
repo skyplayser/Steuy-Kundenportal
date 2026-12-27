@@ -37,7 +37,7 @@ git clone <Adresse dieses Repositorys> /opt/kundenportal
 sh /opt/kundenportal/scripts/installieren.sh
 ```
 
-Das Skript installiert Docker und nginx, erzeugt die Zugangsdaten, baut und startet das Portal und nennt am Ende den **Kopplungsschlüssel**. Den trägst du zusammen mit der Adresse des Portals in steuy ein (*Einstellungen → Kundenportal*). Schritt für Schritt: [docs/installation.md](docs/installation.md).
+Das Skript installiert Docker und nginx, erzeugt die Zugangsdaten, baut und startet das Portal und sagt am Ende, wie du den **Kopplungsschlüssel** anzeigst. Den trägst du zusammen mit der Adresse des Portals in steuy ein (*Einstellungen → Kundenportal*). Schritt für Schritt: [docs/installation.md](docs/installation.md).
 
 ## Entwickeln
 

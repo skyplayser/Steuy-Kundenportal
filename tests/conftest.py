@@ -66,14 +66,17 @@ class Steuy:
         self.client = app.test_client()
         self.schluessel = schluessel or app.config["KOPPLUNG_SCHLUESSEL"]
 
-    def kopf(self, methode, pfad, inhalt=b"", zeit=None, einmal=None):
+    def kopf(self, methode, pfad, inhalt=b"", zeit=None, einmal=None, typ="", name=""):
         zeit = str(int(time.time()) if zeit is None else zeit)
         einmal = einmal or secrets.token_urlsafe(18)
+        weg, _, abfrage = pfad.partition("?")
+        pruefsumme = krypto.sha256(inhalt)
         return {
             "X-Steuy-Zeit": zeit,
             "X-Steuy-Einmal": einmal,
+            "X-Steuy-Inhalt": pruefsumme,
             "X-Steuy-Signatur": krypto.signatur(
-                self.schluessel, methode, pfad, zeit, einmal, inhalt
+                self.schluessel, methode, weg, abfrage, zeit, einmal, pruefsumme, typ, name
             ),
         }
 
@@ -84,7 +87,11 @@ class Steuy:
             inhalt, typ = json.dumps(daten).encode(), "application/json"
         else:
             inhalt = b""
-        kopfzeilen = {**self.kopf(methode, pfad, inhalt, **mehr), **(kopf or {})}
+        name = (kopf or {}).get("X-Steuy-Name", "")
+        kopfzeilen = {
+            **self.kopf(methode, pfad, inhalt, typ=typ or "", name=name, **mehr),
+            **(kopf or {}),
+        }
         return self.client.open(
             pfad, method=methode, data=inhalt, content_type=typ, headers=kopfzeilen
         )
