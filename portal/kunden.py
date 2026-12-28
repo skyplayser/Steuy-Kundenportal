@@ -27,7 +27,7 @@ from itsdangerous import BadSignature, URLSafeTimedSerializer
 from segno import helpers
 from sqlalchemy import delete, select, update
 
-from portal import bremse, krypto
+from portal import bremse, krypto, marke
 from portal.abgleich import MAX_ID, melde
 from portal.bild import lies_unterschrift
 from portal.modelle import (
@@ -1091,6 +1091,16 @@ def logo():
     )
 
 
+@bp.get("/marke.css")
+def marke_css():
+    """Die Farben der Firma. Eigene Datei statt „style“ in der Seite: Das verbietet die CSP."""
+    return Response(
+        marke.aus_logo(firma_daten().logo).css(),
+        mimetype="text/css",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
 # ---------- Darstellung ----------
 
 
@@ -1116,3 +1126,4 @@ def registriere(app: Flask) -> None:
     app.jinja_env.filters["datum"] = _datum
     app.jinja_env.globals["aktuelles_konto"] = aktuelles_konto
     app.jinja_env.globals["belegarten"] = BELEGARTEN
+    app.jinja_env.globals["marke_von"] = lambda firma: marke.aus_logo(firma.logo)

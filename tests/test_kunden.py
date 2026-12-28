@@ -335,7 +335,8 @@ def test_konto_anlegen_nach_dem_link(app, client, steuy, rechnung):
     # Im Cookie steht während des Anlegens kein Kundenlink
     assert SCHLUESSEL not in client.get_cookie("kundenportal").value
     seite = client.get("/konto").get_data(as_text=True)
-    assert "Kundennummer 10001" in seite and "RE-2026-0042" in seite and "offen 119,00" in seite
+    assert "Kundennummer 10001" in seite and "RE-2026-0042" in seite
+    assert "Noch zu zahlen" in seite and "119,00 €" in seite
     with app.app_context():
         from portal.modelle import Kontoantrag
 

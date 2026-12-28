@@ -1,7 +1,9 @@
 {% extends "basis.html" %}
+{% from "bausteine.html" import icon %}
 {% block titel %}Angebot anfragen{% endblock %}
-{% block inhalt %}
-<section class="k-karte">
+{% block buehne %}
+<section class="k-karte k-schmal k-mittel">
+  <span class="k-marke-icon">{{ icon("angebot") }}</span>
   <h1>Angebot anfragen</h1>
   <p>Beschreiben Sie kurz, was Sie brauchen. Wir melden uns mit einem Angebot.</p>
   <form method="post" class="k-formular">

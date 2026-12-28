@@ -1,7 +1,8 @@
 {% extends "basis.html" %}
 {% block titel %}Code wird geprüft{% endblock %}
-{% block inhalt %}
+{% block buehne %}
 <section class="k-karte k-schmal">
+  <div class="k-warten" aria-hidden="true"></div>
   <h1>Einen Moment bitte</h1>
   <p>Wir prüfen Ihren Code. Das dauert nur ein paar Sekunden, die Seite lädt von selbst weiter.</p>
   <p class="k-leise"><a href="{{ url_for('kunden.code_pruefung') }}">Geht es nicht weiter? Hier neu laden.</a></p>

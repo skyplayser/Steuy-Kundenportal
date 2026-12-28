@@ -1,14 +1,16 @@
 {% extends "basis.html" %}
+{% from "bausteine.html" import icon %}
 {% block titel %}Anmelden{% endblock %}
-{% block inhalt %}
+{% block buehne %}
 <section class="k-karte k-schmal">
+  <span class="k-marke-icon">{{ icon("schloss") }}</span>
   <h1>Anmelden</h1>
   <p>Geben Sie Ihre E-Mail-Adresse ein. Wir schicken Ihnen einen Code, ein Passwort brauchen Sie nicht.</p>
   <form method="post" class="k-formular">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label for="email">E-Mail-Adresse</label>
     <input id="email" name="email" type="email" autocomplete="email" maxlength="254" required autofocus>
-    <button type="submit" class="k-knopf k-knopf-primaer">Code anfordern</button>
+    <button type="submit" class="k-knopf k-knopf-primaer k-gross">Code anfordern{{ icon("pfeil") }}</button>
   </form>
   <p class="k-leise">Noch kein Konto? Sie legen es über den Link aus einer unserer E-Mails an.</p>
 </section>

@@ -109,3 +109,89 @@
     });
   });
 })();
+
+// Guilloche hinter der Bühne: feine, verwobene Linien wie auf Wertpapieren, in der Farbe der
+// Firma. Reiner Schmuck. Wer weniger Bewegung wünscht, bekommt ein stehendes Bild.
+(function () {
+  "use strict";
+  const flaeche = document.querySelector("[data-guilloche]");
+  const stift = flaeche && flaeche.getContext && flaeche.getContext("2d");
+  if (!stift) return;
+  const farbe = getComputedStyle(document.documentElement).getPropertyValue("--m-hell").trim() || "255 255 255";
+  const ruhig = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const LINIEN = 46;
+  let breite = 0, hoehe = 0, sichtbar = true, wartet = false, zuletzt = 0;
+  let maus = 0, ziel = 0;
+
+  function messen() {
+    const r = flaeche.getBoundingClientRect();
+    const dichte = Math.min(window.devicePixelRatio || 1, 1.5);
+    breite = r.width;
+    hoehe = r.height;
+    flaeche.width = Math.round(breite * dichte);
+    flaeche.height = Math.round(hoehe * dichte);
+    stift.setTransform(dichte, 0, 0, dichte, 0, 0);
+  }
+
+  function malen(zeit) {
+    const t = zeit / 1000;
+    stift.clearRect(0, 0, breite, hoehe);
+    // Links steht der Text: Dort bleiben die Linien blass
+    const verlauf = stift.createLinearGradient(0, 0, breite, 0);
+    verlauf.addColorStop(0, "rgb(" + farbe + " / 0.05)");
+    verlauf.addColorStop(0.45, "rgb(" + farbe + " / 0.13)");
+    verlauf.addColorStop(1, "rgb(" + farbe + " / 0.38)");
+    stift.strokeStyle = verlauf;
+    stift.lineWidth = 0.9;
+    const mitte = hoehe * 0.55;
+    const hub = Math.min(hoehe * 0.42, 420);
+    const schritt = Math.max(8, breite / 220);
+    for (let i = 0; i < LINIEN; i += 1) {
+      const p = (i / LINIEN) * Math.PI * 2;
+      stift.beginPath();
+      for (let x = -schritt; x <= breite + schritt; x += schritt) {
+        const u = x / 1400;
+        const huelle = 0.35 + 0.65 * Math.pow(Math.sin(u * 2.1 + 0.4 + t * 0.03), 2);
+        const y = mitte
+          + hub * huelle * Math.sin(u * 5.2 + p + t * 0.07) * (0.72 + 0.28 * Math.cos(u * 3 - p))
+          + hub * 0.16 * Math.sin(u * 13 - p * 2 - t * 0.05)
+          - (x - breite / 2) * 0.09 + maus * 18 * Math.sin(p);
+        if (x < 0) stift.moveTo(x, y); else stift.lineTo(x, y);
+      }
+      stift.stroke();
+    }
+  }
+
+  function takt(zeit) {
+    wartet = false;
+    if (ruhig.matches || !sichtbar) return;
+    if (zeit - zuletzt > 32) { // rund 30 Bilder je Sekunde reichen und schonen den Akku
+      zuletzt = zeit;
+      maus += (ziel - maus) * 0.05;
+      malen(zeit);
+    }
+    weiter();
+  }
+  function weiter() {
+    if (!wartet) { wartet = true; requestAnimationFrame(takt); }
+  }
+  function neu() { messen(); malen(zuletzt); weiter(); }
+
+  if (window.ResizeObserver) new ResizeObserver(neu).observe(flaeche); else neu();
+  if (window.IntersectionObserver) {
+    new IntersectionObserver(function (e) { sichtbar = e[0].isIntersecting; if (sichtbar) weiter(); }).observe(flaeche);
+  }
+  if (ruhig.addEventListener) ruhig.addEventListener("change", neu);
+  window.addEventListener("pointermove", function (e) { ziel = (e.clientY / window.innerHeight) * 2 - 1; }, { passive: true });
+})();
+
+// Der Papierstapel auf der Startseite neigt sich leicht zur Maus.
+(function () {
+  "use strict";
+  const stapel = document.querySelector("[data-neigen]");
+  if (!stapel || !window.matchMedia("(hover: hover) and (prefers-reduced-motion: no-preference)").matches) return;
+  window.addEventListener("pointermove", function (e) {
+    stapel.style.setProperty("--nx", ((e.clientX / window.innerWidth) * 2 - 1).toFixed(3));
+    stapel.style.setProperty("--ny", ((e.clientY / window.innerHeight) * 2 - 1).toFixed(3));
+  }, { passive: true });
+})();

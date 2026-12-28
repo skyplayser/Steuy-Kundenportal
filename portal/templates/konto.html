@@ -1,5 +1,7 @@
 {% extends "basis.html" %}
+{% from "bausteine.html" import icon, status %}
 {% block titel %}Mein Konto{% endblock %}
+{% block art %}k-seite{% endblock %}
 {% macro liste(belege) %}
 <div class="k-tabelle-rahmen">
 <table class="k-tabelle k-belege">
@@ -11,27 +13,33 @@
       <td><a href="{{ url_for('kunden.konto_beleg', beleg_id=b.id) }}"><strong>{{ b.nummer }}</strong></a><br><span class="k-leise">{{ b.titel }}<span class="k-nur-schmal"><br>{{ b.datum | datum }}</span></span></td>
       <td class="k-nur-breit">{{ b.datum | datum }}</td>
       <td class="k-zahl">{{ b.summe_cent | euro }}{% if b.art == "rechnung" and b.offen_cent > 0 and b.offen_cent != b.summe_cent %}<br><span class="k-leise">offen {{ b.offen_cent | euro }}</span>{% endif %}</td>
-      <td><span class="k-status k-status-{{ s.art }}">{{ s.text }}</span></td>
+      <td>{{ status(s) }}</td>
     </tr>
     {% endfor %}
   </tbody>
 </table>
 </div>
 {% endmacro %}
-{% block inhalt %}
-<section class="k-karte">
-  <div class="k-held-kopf">
-    <div>
-      <p class="k-leise">Kundennummer {{ konto.kundennummer }}</p>
-      <h1>Guten Tag{% if konto.kunde.name %}, {{ konto.kunde.name }}{% endif %}</h1>
-    </div>
-    {% if offen_cent > 0 %}<span class="k-status k-status-offen">offen {{ offen_cent | euro }}</span>{% else %}<span class="k-status k-status-ok">nichts offen</span>{% endif %}
+{% block buehne %}
+{% set offene = rechnungen | selectattr("art", "equalto", "rechnung") | rejectattr("status", "equalto", "storniert") | selectattr("offen_cent", "gt", 0) | list %}
+<section class="k-konto-kopf">
+  <div>
+    <p class="k-vorzeile">Kundennummer {{ konto.kundennummer }}</p>
+    <h1>Guten Tag{% if konto.kunde.name %}, <em>{{ konto.kunde.name }}</em>{% endif %}</h1>
   </div>
   {% if firma.anfragen_erlaubt %}
-  <div class="k-aktionen"><a class="k-knopf k-knopf-primaer" href="{{ url_for('kunden.konto_anfrage') }}">Angebot anfragen</a></div>
+  <a class="k-knopf k-knopf-primaer k-gross" href="{{ url_for('kunden.konto_anfrage') }}">Angebot anfragen{{ icon("pfeil") }}</a>
   {% endif %}
 </section>
-
+<dl class="k-kennzahlen">
+  <div class="k-kennzahl-gross"><dt>{% if offen_cent > 0 %}Noch zu zahlen{% else %}Nichts offen{% endif %}</dt><dd>{{ offen_cent | euro }}</dd></div>
+  <div><dt>{{ "Offene Rechnung" if offene | length == 1 else "Offene Rechnungen" }}</dt><dd>{{ offene | length }}</dd></div>
+  <div><dt>{{ "Angebot" if angebote | length == 1 else "Angebote" }}</dt><dd>{{ angebote | length }}</dd></div>
+</dl>
+{% endblock %}
+{% block inhalt %}
+<div class="k-spalten">
+<div class="k-haupt">
 <section class="k-karte">
   <h2>Rechnungen</h2>
   {% if rechnungen %}{{ liste(rechnungen) }}{% else %}<p class="k-leise">Noch keine Rechnungen.</p>{% endif %}
@@ -49,6 +57,8 @@
 </section>
 {% endif %}
 
+</div>
+<div class="k-neben">
 <section class="k-karte">
   <h2>Zahlungen</h2>
   {% if zahlungen %}
@@ -83,4 +93,6 @@
     </form>
   </details>
 </section>
+</div>
+</div>
 {% endblock %}

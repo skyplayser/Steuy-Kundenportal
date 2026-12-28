@@ -1,7 +1,9 @@
 {% extends "basis.html" %}
+{% from "bausteine.html" import icon %}
 {% block titel %}Code eingeben{% endblock %}
-{% block inhalt %}
+{% block buehne %}
 <section class="k-karte k-schmal">
+  <span class="k-marke-icon">{{ icon("brief") }}</span>
   <h1>Code eingeben</h1>
   <p>Bitte geben Sie den achtstelligen Code aus unserer E-Mail{% if an %} an {{ an }}{% endif %} ein. Er gilt zehn Minuten.</p>
   {% if fehler %}<div class="k-fehler" role="alert">{{ fehler }}</div>{% endif %}
@@ -9,7 +11,7 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label for="code">Code</label>
     <input id="code" name="code" class="k-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="9" required autofocus>
-    <button type="submit" class="k-knopf k-knopf-primaer">Weiter</button>
+    <button type="submit" class="k-knopf k-knopf-primaer k-gross">Weiter{{ icon("pfeil") }}</button>
   </form>
   <p class="k-leise">Keine E-Mail bekommen? Sehen Sie im Spam-Ordner nach oder fordern Sie nach einer Minute einen neuen Code an.</p>
 </section>

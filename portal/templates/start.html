@@ -1,12 +1,23 @@
 {% extends "basis.html" %}
-{% block inhalt %}
-<section class="k-karte k-schmal">
-  <h1>Kundenportal</h1>
-  <p>Ihre Belege öffnen Sie über den Link in unserer E-Mail.</p>
-  {% if firma.konten_erlaubt %}
-  <p>Mit einem Kundenkonto sehen Sie alle Rechnungen, Angebote und Zahlungen an einem Ort.</p>
-  <div class="k-aktionen"><a class="k-knopf k-knopf-primaer" href="{{ url_for('kunden.anmelden') }}">Anmelden</a></div>
-  <p class="k-leise">Ein Konto legen Sie über den Link aus einer unserer E-Mails an.</p>
-  {% endif %}
+{% from "bausteine.html" import icon, stapel %}
+{% block buehne %}
+<section class="k-held">
+  <div class="k-held-text">
+    <p class="k-vorzeile">Kundenportal</p>
+    <h1>{% if firma.konten_erlaubt %}Alle Ihre Belege an <em>einem Ort</em>{% else %}Ihre Belege, <em>sicher online</em>{% endif %}</h1>
+    {% if firma.konten_erlaubt %}
+    <p class="k-einleitung">Mit einem Kundenkonto sehen Sie Ihre Rechnungen, Angebote und Zahlungen, ohne Passwort. Einzelne Belege öffnen Sie weiter über den Link in unserer E&#8209;Mail.</p>
+    <div class="k-aktionen"><a class="k-knopf k-knopf-primaer k-gross" href="{{ url_for('kunden.anmelden') }}">Anmelden{{ icon("pfeil") }}</a></div>
+    <p class="k-leise">Noch kein Konto? Sie legen es über den Link aus einer unserer E&#8209;Mails an.</p>
+    {% else %}
+    <p class="k-einleitung">Ihre Belege öffnen Sie über den Link in unserer E&#8209;Mail.</p>
+    {% endif %}
+  </div>
+  {{ stapel(firma.daten.name or "Kundenportal") }}
 </section>
+<ul class="k-vorteile">
+  <li>{{ icon("rechnung") }}<div><h2>Rechnungen</h2><p>Ansehen, herunterladen und bequem überweisen.</p></div></li>
+  <li>{{ icon("angebot") }}<div><h2>Angebote</h2><p>In Ruhe prüfen und direkt online annehmen.</p></div></li>
+  <li>{{ icon("zahlung") }}<div><h2>Zahlungen</h2><p>Sehen, was offen und was schon bezahlt ist.</p></div></li>
+</ul>
 {% endblock %}
